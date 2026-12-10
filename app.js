@@ -486,7 +486,8 @@ const D = {
   status: "idle",       // idle | loading | live | error
   errCode: null,
   espaces: {}, apports: {}, idees: {}, familles: {}, acces: {}, demandes: {},
-  ready: { esp: false, app: false, ide: false },
+  sondages: {}, votes: {},   // v20 — polls and their votes
+  ready: { esp: false, app: false, ide: false, sond: false, vot: false },
   unsub: [],
   waiters: []
 };
@@ -541,6 +542,16 @@ const Data = {
     } else {
       Data.espPret();
     }
+    // v20 — polls: an error here (rules of the v20 not yet published…) only hides the polls, never the rest of the site
+    const subSondages = (col, fn) => {
+      D.unsub.push(F.onSnapshot(F.collection(db, col), (snap) => { fn(snap); emit(); }, (err) => {
+        console.warn("Firestore (" + col + ") :", err && err.code);
+        fn(null);
+        emit();
+      }));
+    };
+    subSondages("sondages", (s) => { D.sondages = s ? mapSnap(s) : {}; D.ready.sond = true; });
+    subSondages("votes", (s) => { D.votes = s ? mapSnap(s) : {}; D.ready.vot = true; });
   },
   stop() {
     D.unsub.forEach((u) => { try { u(); } catch (e) { /* already closed */ } });
@@ -548,7 +559,8 @@ const Data = {
     D.status = "idle";
     D.errCode = null;
     D.espaces = {}; D.apports = {}; D.idees = {}; D.familles = {}; D.acces = {}; D.demandes = {};
-    D.ready = { esp: false, app: false, ide: false };
+    D.sondages = {}; D.votes = {};
+    D.ready = { esp: false, app: false, ide: false, sond: false, vot: false };
   },
   espPret() {
     if (D.ready.esp) return;
@@ -1754,6 +1766,7 @@ function isDirty(e) {
 }
 
 function renderEspace() {
+  Sondages.render();   // v20 — the polls answer for the person shown here
   const st = $("espaceState"), wrap = $("spaceWrap");
   const e = espaceVue();
   if (!e) {
@@ -2780,6 +2793,538 @@ function wireEspace() {
 }
 
 /* ============================================================
+   POLLS — sondages (v20)
+   The organizers create a poll in the dashboard: yes/no (with or without "Peut-être"), single choice
+   or multiple choice (2 to 8 options). Each person answers once, for the space shown in "Mon espace"
+   (like the nights and the breakfast); once answered, the card only shows the results, with a button
+   to change the answer. The "Sondages" section and its menu links stay hidden while there is no poll.
+   Firestore: sondages/{id}             { question, type: "yn" | "one" | "multi", options, peutEtre, precision, cree }
+              votes/{poll}__{space}     { sondage, espace, famille, choix: [index, …], maj }
+   Votes are not secret: every guest reads them, so that each page can count them.
+   ============================================================ */
+const SD_TYPES = {
+  yn:    { chip: "Oui / Non",       unit: ["réponse", "réponses"] },
+  one:   { chip: "Choix unique",    unit: ["vote", "votes"] },
+  multi: { chip: "Choix multiples", unit: ["répondant", "répondants"] }
+};
+// yes, maybe, no: orange, the blue of "Autre" and the pink of "Boissons" (checked for colour blindness on the night background)
+const SD_YN = {
+  oui:  { l: "Oui",       c: "var(--sd-oui)" },
+  peut: { l: "Peut-être", c: "var(--cat-autre)" },
+  non:  { l: "Non",       c: "var(--cat-boisson)" }
+};
+const SD_MAX = 8;   // options per poll (the Firestore rules allow 8)
+const SD = {
+  sig: "",          // what the section shows: it is redrawn only when this changes
+  edit: {},         // polls whose answer is being changed
+  draft: {},        // ticked options not yet sent, by poll
+  table: {},        // polls shown as a table
+  reveal: {},       // polls just answered: their bars grow
+  focus: null, focusT: 0,
+  del: null,        // poll whose deletion is being confirmed (dashboard)
+  rows: ["", ""],   // options of the new poll (dashboard)
+  tip: null
+};
+
+function sdKeys(s) { return s.peutEtre === false ? ["oui", "non"] : ["oui", "peut", "non"]; }
+function sdOptions(s) {
+  if (s.type === "yn") return sdKeys(s).map((k) => SD_YN[k].l);
+  return (Array.isArray(s.options) ? s.options : []).slice(0, SD_MAX).map((o, i) => cleanName(o) || "Option " + (i + 1));
+}
+// the polls to show, newest first
+function sdList() {
+  return Object.values(D.sondages)
+    .filter((s) => s && SD_TYPES[s.type] && cleanName(s.question) && sdOptions(s).length >= 2)
+    .sort((a, b) => String(b.cree || "").localeCompare(String(a.cree || "")) || String(a.id).localeCompare(String(b.id)));
+}
+function sdPret() { return D.ready.sond && D.ready.vot; }
+function sdVoteId(sid, pid) { return sid + "__" + pid; }
+// the valid options of a vote: one for yes/no and single choice, several for multiple choice
+function sdChoix(s, v, n) {
+  if (!v || !Array.isArray(v.choix)) return [];
+  const out = [];
+  v.choix.forEach((x) => { if (Number.isInteger(x) && x >= 0 && x < n && out.indexOf(x) === -1) out.push(x); });
+  return s.type === "multi" ? out.sort((a, b) => a - b) : out.slice(0, 1);
+}
+// counts of a poll; mine: the answer of the space e
+function sdData(s, e) {
+  const opts = sdOptions(s), n = opts.length, c = opts.map(() => 0);
+  let resp = 0;
+  Object.values(D.votes).forEach((v) => {
+    if (!v || v.sondage !== s.id) return;
+    const ch = sdChoix(s, v, n);
+    if (!ch.length) return;
+    resp++;
+    ch.forEach((i) => { c[i]++; });
+  });
+  const mine = e ? sdChoix(s, D.votes[sdVoteId(s.id, e.id)], n) : [];
+  return { opts: opts, c: c, resp: resp, mine: mine, has: mine.length > 0 };
+}
+const sdSomme = (a) => a.reduce((x, y) => x + y, 0);
+// shares that add up to 100 (largest remainder), for answers that split one whole
+function sdParts(arr) {
+  const tot = sdSomme(arr);
+  if (!tot) return arr.map(() => 0);
+  const raw = arr.map((v) => v * 100 / tot), fl = raw.map(Math.floor);
+  raw.map((v, i) => [v - fl[i], i]).sort((a, b) => b[0] - a[0]).slice(0, 100 - sdSomme(fl)).forEach((x) => { fl[x[1]]++; });
+  return fl;
+}
+function sdRang(c) { return c.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((x) => x[1]); }
+const sdP = (p) => p + "\u202f%";
+const sdVoix = (n) => n + " voix";
+const sdTipAttr = (a, b) => ' tabindex="0" data-ta="' + esc(a) + '" data-tb="' + esc(b) + '"';
+
+/* ---------- the three charts (anim: the bars start at zero and grow, right after answering) ---------- */
+// yes / no: one bar split in two or three, with a mark at 50 %
+function sdChartYn(s, d, anim) {
+  const keys = sdKeys(s), ps = sdParts(d.c), tot = sdSomme(d.c);
+  const blocs = keys.map((k, i) => d.c[i]
+    ? '<div class="sd-blk" data-g="' + d.c[i] + '" style="background:' + SD_YN[k].c + ";flex-grow:" + (anim ? 0 : d.c[i]) + '"'
+      + sdTipAttr(sdVoix(d.c[i]) + " · " + sdP(ps[i]), SD_YN[k].l)
+      + ' aria-label="' + esc(SD_YN[k].l + " : " + sdVoix(d.c[i]) + ", " + sdP(ps[i])) + '"><span>' + sdP(ps[i]) + "</span></div>"
+    : "").join("");
+  return '<p class="sd-hero"><b>' + d.c[0] + "</b><span>" + (d.c[0] > 1 ? "disent oui" : "dit oui") + "</span></p>"
+    + '<div class="sd-segw"><div class="sd-mid" aria-hidden="true"><span>50&nbsp;%</span></div>'
+    + '<div class="sd-seg" data-tot="' + tot + '">' + blocs + "</div></div>"
+    + '<ul class="sd-legend">' + keys.map((k, i) => '<li><i style="background:' + SD_YN[k].c + '"></i>' + SD_YN[k].l + " <b>" + d.c[i] + "</b></li>").join("") + "</ul>";
+}
+// single choice: bars ranked from the most voted, only the leader in gold;
+// columns when the options are few and short, horizontal bars otherwise
+function sdChartOne(s, d, anim) {
+  const ps = sdParts(d.c), max = Math.max.apply(null, d.c), rang = sdRang(d.c);
+  const tete = d.opts.filter((o, i) => d.c[i] === max);
+  const top = (i) => (max && d.c[i] === max ? " top" : "");
+  const tip = (i) => sdTipAttr(sdVoix(d.c[i]) + " · " + sdP(ps[i]), d.opts[i]) + ' aria-label="' + esc(d.opts[i] + " : " + sdVoix(d.c[i]) + ", " + sdP(ps[i])) + '"';
+  const lead = '<p class="sd-lead">' + (tete.length > 1 ? "Égalité en tête" : "En tête") + "&nbsp;: <b>" + esc(listeNoms(tete)) + "</b> · " + sdVoix(max) + "</p>";
+  if (d.opts.length <= 5 && d.opts.every((o) => o.length <= 18)) {
+    return lead + '<div class="sd-cols">' + rang.map((i) => {
+      const h = max ? d.c[i] / max * 100 : 0;
+      return '<div class="sd-col' + top(i) + '"' + tip(i) + '><div class="sd-plot"><div class="sd-bar" data-h="' + h + '%" style="height:' + (anim ? 0 : h) + '%">'
+        + '<span class="sd-cap">' + sdP(ps[i]) + '</span></div></div><div class="sd-lbl">' + esc(d.opts[i]) + "</div></div>";
+    }).join("") + "</div>";
+  }
+  return lead + '<ol class="sd-rows">' + rang.map((i) => {
+    const w = max ? d.c[i] / max * 100 : 0;
+    return '<li class="sd-row' + top(i) + '"' + tip(i) + '><div class="sd-row-t"><span>' + esc(d.opts[i]) + "</span><b>" + sdP(ps[i]) + "</b></div>"
+      + '<div class="sd-hbar" data-w="' + w + '%" style="width:' + (anim ? 0 : w) + '%"></div></li>';
+  }).join("") + "</ol>";
+}
+// multiple choice: one gauge per option, against everybody who answered
+function sdChartMulti(s, d, anim) {
+  const moy = sdSomme(d.c) / (d.resp || 1);
+  return '<p class="sd-stat"><b>' + moy.toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + "</b> " + (moy >= 2 ? "cases cochées" : "case cochée") + " par personne en moyenne</p>"
+    + '<ol class="sd-rows">' + sdRang(d.c).map((i) => {
+      const w = d.resp ? d.c[i] * 100 / d.resp : 0;
+      return '<li class="sd-row"' + sdTipAttr(d.c[i] + " sur " + plural(d.resp, "répondant"), d.opts[i])
+        + ' aria-label="' + esc(d.opts[i] + " : " + d.c[i] + " sur " + d.resp + ", " + sdP(Math.round(w))) + '">'
+        + '<div class="sd-row-t"><span>' + esc(d.opts[i]) + "</span><b>" + sdP(Math.round(w)) + "</b></div>"
+        + '<div class="sd-track"><div class="sd-fill" data-w="' + w + '%" style="width:' + (anim ? 0 : w) + '%"></div></div></li>';
+    }).join("") + "</ol>"
+    + '<p class="sd-note">Chaque pourcentage se calcule sur l\'ensemble des répondants&nbsp;: leur total peut dépasser 100&nbsp;%.</p>';
+}
+function sdTableHtml(s, d) {
+  const multi = s.type === "multi";
+  const ps = multi ? d.c.map((v) => Math.round(v * 100 / (d.resp || 1))) : sdParts(d.c);
+  const ordre = s.type === "yn" ? d.opts.map((o, i) => i) : sdRang(d.c);
+  return '<table class="sd-table"><thead><tr><th scope="col">Réponse</th><th class="num" scope="col">' + (multi ? "Personnes" : "Voix")
+    + '</th><th class="num" scope="col">' + (multi ? "% des répondants" : "Part") + "</th></tr></thead><tbody>"
+    + ordre.map((i) => "<tr><td>" + esc(d.opts[i]) + '</td><td class="num">' + d.c[i] + '</td><td class="num">' + sdP(ps[i]) + "</td></tr>").join("")
+    + "</tbody></table>";
+}
+
+/* ---------- one poll: the question and the choices, or (once answered) the answer and the results ---------- */
+function sdFormHtml(s, d, edit) {
+  const k = esc(s.id), moi = G.vue === G.moi;
+  const annuler = '<button class="btn btn-ghost" type="button" data-act="sd-cancel" data-fk="' + k + ':cancel">Annuler</button>'
+    + '<button class="linklike" type="button" data-act="sd-remove" data-fk="' + k + ':remove">Retirer ' + (moi ? "mon vote" : "son vote") + "</button>";
+  if (s.type === "yn") {
+    const keys = sdKeys(s);
+    return '<div class="sd-yn" role="group" aria-label="' + (moi ? "Votre réponse" : "Sa réponse") + '" style="grid-template-columns:repeat(' + keys.length + ',minmax(0,1fr))">'
+      + keys.map((key, i) => '<button type="button" class="sd-ynb" data-act="sd-yn" data-i="' + i + '" data-fk="' + k + ":c" + i + '" aria-pressed="' + (edit && d.mine[0] === i) + '">' + SD_YN[key].l + "</button>").join("")
+      + "</div>"
+      + '<div class="sd-acts">' + (edit ? annuler : '<p class="sd-small">Touchez la réponse&nbsp;: les résultats s\'affichent aussitôt.</p>') + "</div>";
+  }
+  const multi = s.type === "multi";
+  const sel = SD.draft[s.id] || (edit ? d.mine : []);
+  const pret = sel.length > 0 && (!edit || sel.join() !== d.mine.join());
+  return '<fieldset class="sd-opts' + (multi ? " multi" : "") + '"><legend class="visually-hidden">' + (multi ? "Vos choix" : "Votre choix") + "</legend>"
+    + d.opts.map((o, i) => '<label class="sd-opt"><input type="' + (multi ? "checkbox" : "radio") + '" name="sdv-' + k + '" value="' + i + '" data-fk="' + k + ":c" + i + '"'
+      + (sel.indexOf(i) !== -1 ? " checked" : "") + "><span>" + esc(o) + "</span></label>").join("")
+    + "</fieldset>"
+    + '<div class="sd-acts"><button class="btn ' + (pret ? "btn-glow" : "btn-ghost") + '" type="button" data-act="sd-send" data-fk="' + k + ':send"' + (sel.length ? "" : " disabled") + ">"
+    + (edit ? "Enregistrer" : "Valider") + "</button>" + (edit ? annuler : "") + "</div>";
+}
+
+function sdCardHtml(s, e) {
+  const T = SD_TYPES[s.type], d = sdData(s, e), k = esc(s.id);
+  const edit = !!SD.edit[s.id] && d.has;
+  let h = '<article class="sd-card" id="sd-' + k + '" data-sd="' + k + '" aria-labelledby="sdq-' + k + '">'
+    + '<div class="sd-top"><span class="sd-chip">' + T.chip + '</span><span class="sd-count">' + plural(d.resp, T.unit[0], T.unit[1]) + "</span></div>"
+    + '<h3 class="sd-q" id="sdq-' + k + '" tabindex="-1" data-fk="' + k + ':q">' + esc(cleanName(s.question)) + "</h3>";
+  const precision = [s.type === "multi" ? "Plusieurs réponses possibles." : "", cleanName(s.precision)].filter(Boolean).join(" ");
+  if (precision) h += '<p class="sd-hint">' + esc(precision) + "</p>";
+  if (e && (!d.has || edit)) return h + sdFormHtml(s, d, edit) + "</article>";
+  if (e) {
+    const moi = G.vue === G.moi;
+    h += '<div class="sd-you"><span>' + (moi ? (s.type === "multi" ? "Vos choix" : "Votre réponse") : (s.type === "multi" ? "Choix de " : "Réponse de ") + esc(prenomDe(e)))
+      + "&nbsp;: <b>" + esc(d.mine.map((i) => d.opts[i]).join(", ")) + "</b></span>"
+      + '<button class="btn btn-ghost btn-sm" type="button" data-act="sd-edit" data-fk="' + k + ':edit">' + (moi ? "Modifier mon choix" : "Modifier son choix") + "</button></div>";
+  }
+  const tab = !!SD.table[s.id];
+  h += '<div class="sd-tear" aria-hidden="true"></div><div class="sd-rh"><h4>Résultats</h4>'
+    + (d.resp ? '<button class="sd-vt" type="button" data-act="sd-table" data-fk="' + k + ':table" aria-pressed="' + tab + '">' + (tab ? "Voir le graphique" : "Voir le tableau") + "</button>" : "")
+    + "</div>";
+  if (!d.resp) return h + '<p class="sd-small">Pas encore de réponse.</p></article>';
+  const anim = !!SD.reveal[s.id] && !tab;
+  return h + (tab ? sdTableHtml(s, d)
+    : '<div class="sd-viz">' + (s.type === "yn" ? sdChartYn(s, d, anim) : s.type === "one" ? sdChartOne(s, d, anim) : sdChartMulti(s, d, anim)) + "</div>")
+    + "</article>";
+}
+
+// who the answers are for: the person shown in "Mon espace"
+function sdWhoHtml(e) {
+  if (!e) return S.admin ? "Vous êtes en organisation sans espace personnel&nbsp;: ouvrez l'espace d'une personne depuis le tableau de bord pour répondre à sa place." : "";
+  if (G.vue !== G.moi) return "Vous répondez pour <b>" + esc(prenomDe(e)) + "</b>, dont l'espace est ouvert dans <a href=\"#espace\">Mon espace</a>.";
+  if (familleEspaces(e.famille).length > 1) return "Vous répondez pour vous, <b>" + esc(prenomDe(e)) + "</b>. Pour répondre à la place d'un proche, ouvrez son espace dans <a href=\"#espace\">Mon espace</a>.";
+  return "";
+}
+
+const Sondages = {
+  render(force) {
+    const sec = $("sondages");
+    if (!sec) return;
+    const list = sdPret() ? sdList() : [];
+    const show = S.phase === "site" && list.length > 0;
+    sec.hidden = !show;
+    document.querySelectorAll("[data-sd-nav]").forEach((a) => { a.hidden = !show; });
+    if (!show) { SD.sig = ""; sdHideTip(); return; }
+    const e = espaceVue();
+    const sig = JSON.stringify([e ? e.id : "", G.moi, list, D.votes, SD.edit, SD.table]);
+    if (!force && sig === SD.sig && !SD.focus) return;
+    SD.sig = sig;
+    const box = $("sdList"), a = document.activeElement;
+    const fk = SD.focus || (a && box.contains(a) ? a.getAttribute("data-fk") : null);
+    const who = sdWhoHtml(e);
+    $("sdWho").hidden = !who;
+    $("sdWho").innerHTML = who;
+    box.innerHTML = list.map((s) => sdCardHtml(s, e)).join("");
+    Object.keys(SD.reveal).forEach((sid) => {
+      const el = $("sd-" + sid);
+      if (el && el.querySelector(".sd-viz")) { sdGrow(el); delete SD.reveal[sid]; }
+      else if (!D.sondages[sid]) delete SD.reveal[sid];
+    });
+    sdFit();
+    sdHideTip();
+    if (fk) {
+      const f = box.querySelector('[data-fk="' + fk.replace(/["\\]/g, "") + '"]');
+      if (f) {
+        SD.focus = null;
+        try { f.focus({ preventScroll: true }); } catch (err) { /* nothing to do */ }
+      }
+    }
+  }
+};
+// focus to restore after the next drawing; given up after a moment if the element never shows
+function sdFocusApres(fk) {
+  SD.focus = fk;
+  clearTimeout(SD.focusT);
+  SD.focusT = setTimeout(() => { SD.focus = null; }, 1500);
+}
+function sdGrow(el) {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    el.querySelectorAll("[data-g]").forEach((b) => { b.style.flexGrow = b.getAttribute("data-g"); });
+    el.querySelectorAll("[data-h]").forEach((b) => { b.style.height = b.getAttribute("data-h"); });
+    el.querySelectorAll("[data-w]").forEach((b) => { b.style.width = b.getAttribute("data-w"); });
+  }));
+}
+// a share printed inside a block of the yes/no bar only when it fits (the tooltip and the table keep it)
+function sdFit() {
+  document.querySelectorAll("#sdList .sd-seg").forEach((seg) => {
+    const W = seg.clientWidth, tot = +seg.getAttribute("data-tot") || 1;
+    Array.prototype.forEach.call(seg.children, (b) => {
+      const sp = b.firstElementChild;
+      b.classList.toggle("nofit", !!sp && sp.scrollWidth + 14 > W * (+b.getAttribute("data-g")) / tot - 2);
+    });
+  });
+}
+// tooltip: the figure first, the answer second; on hover and on keyboard focus
+function sdShowTip(el) {
+  if (!SD.tip) {
+    SD.tip = document.createElement("div");
+    SD.tip.className = "sd-tip";
+    SD.tip.setAttribute("aria-hidden", "true");
+    document.body.appendChild(SD.tip);
+  }
+  const t = SD.tip, b = document.createElement("b"), sp = document.createElement("span");
+  b.textContent = el.getAttribute("data-ta");
+  sp.textContent = el.getAttribute("data-tb");
+  t.textContent = "";
+  t.appendChild(b);
+  t.appendChild(sp);
+  t.classList.add("on");
+  const r = el.getBoundingClientRect(), tw = t.offsetWidth, th = t.offsetHeight;
+  t.style.left = Math.max(8, Math.min(window.innerWidth - tw - 8, r.left + r.width / 2 - tw / 2)) + "px";
+  let y = r.top - th - 8;
+  if (y < 8) y = r.bottom + 8;
+  t.style.top = y + "px";
+}
+function sdHideTip() { if (SD.tip) SD.tip.classList.remove("on"); }
+
+/* ---------- answering ---------- */
+async function sdEnvoyer(sid, choix) {
+  const s = D.sondages[sid], e = espaceVue();
+  if (!s || !e || !choix.length) return;
+  const vid = sdVoteId(sid, e.id), avant = D.votes[vid], etaitEdit = !!SD.edit[sid];
+  const vote = { sondage: sid, espace: e.id, famille: e.famille, choix: choix, maj: nowIso() };
+  D.votes[vid] = Object.assign({ id: vid }, vote);   // shown at once; the live list confirms it
+  delete SD.edit[sid];
+  delete SD.draft[sid];
+  SD.reveal[sid] = true;
+  sdFocusApres(sid + ":edit");
+  Sondages.render(true);
+  try {
+    await put("votes", vid, vote);
+    toast(G.vue !== G.moi ? "Réponse de " + prenomDe(e) + " enregistrée" : "Réponse enregistrée");
+  } catch (err) {
+    if (avant) D.votes[vid] = avant; else delete D.votes[vid];
+    if (etaitEdit) SD.edit[sid] = true;
+    SD.draft[sid] = choix;
+    delete SD.reveal[sid];
+    Sondages.render(true);
+    toast(errText(err));
+  }
+}
+async function sdRetirer(sid) {
+  const e = espaceVue();
+  if (!e) return;
+  const vid = sdVoteId(sid, e.id), avant = D.votes[vid];
+  delete D.votes[vid];
+  delete SD.edit[sid];
+  delete SD.draft[sid];
+  sdFocusApres(sid + ":q");
+  Sondages.render(true);
+  if (!avant) return;
+  try {
+    await del("votes", vid);
+    toast(G.vue !== G.moi ? "Réponse de " + prenomDe(e) + " retirée" : "Réponse retirée", { label: "Annuler", fn: () => {
+      put("votes", vid, sansId(avant)).then(() => toast("C'est revenu"), (err) => toast(errText(err)));
+    } });
+  } catch (err) {
+    D.votes[vid] = avant;
+    Sondages.render(true);
+    toast(errText(err));
+  }
+}
+function sdCoches(card, sid) {
+  return Array.prototype.map.call(card.querySelectorAll('input[name="sdv-' + sid + '"]:checked'), (x) => +x.value);
+}
+
+function wireSondages() {
+  const sec = $("sondages");
+  sec.addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-act]");
+    const card = b && b.closest("[data-sd]");
+    if (!card || b.disabled) return;
+    const sid = card.getAttribute("data-sd"), s = D.sondages[sid];
+    if (!s) return;
+    switch (b.getAttribute("data-act")) {
+      case "sd-yn": sdEnvoyer(sid, [+b.getAttribute("data-i")]); break;
+      case "sd-send": {
+        const ch = sdCoches(card, sid);
+        if (ch.length) sdEnvoyer(sid, s.type === "multi" ? ch : ch.slice(0, 1));
+        break;
+      }
+      case "sd-edit": {
+        const d = sdData(s, espaceVue());
+        SD.edit[sid] = true;
+        SD.draft[sid] = d.mine.slice();
+        sdFocusApres(sid + ":c" + (d.mine[0] || 0));
+        Sondages.render(true);
+        break;
+      }
+      case "sd-cancel":
+        delete SD.edit[sid];
+        delete SD.draft[sid];
+        sdFocusApres(sid + ":edit");
+        Sondages.render(true);
+        break;
+      case "sd-remove": sdRetirer(sid); break;
+      case "sd-table":
+        SD.table[sid] = !SD.table[sid];
+        sdFocusApres(sid + ":table");
+        Sondages.render(true);
+        break;
+      default: break;
+    }
+  });
+  // ticking an option: kept as a draft (a redraw does not lose it) and the button lights up
+  sec.addEventListener("change", (ev) => {
+    const t = ev.target, card = t.closest && t.closest("[data-sd]");
+    if (!card || !t.name || t.name.indexOf("sdv-") !== 0) return;
+    const sid = card.getAttribute("data-sd"), s = D.sondages[sid];
+    if (!s) return;
+    SD.draft[sid] = sdCoches(card, sid);
+    const b = card.querySelector('[data-act="sd-send"]');
+    if (!b) return;
+    const mine = SD.edit[sid] ? sdData(s, espaceVue()).mine : [];
+    const pret = SD.draft[sid].length > 0 && SD.draft[sid].join() !== mine.join();
+    b.disabled = !SD.draft[sid].length;
+    b.classList.toggle("btn-glow", pret);
+    b.classList.toggle("btn-ghost", !pret);
+  });
+  const onTip = (ev) => {
+    const el = ev.target.closest && ev.target.closest("#sdList [data-ta]");
+    if (el) sdShowTip(el); else sdHideTip();
+  };
+  sec.addEventListener("pointerover", onTip);
+  sec.addEventListener("focusin", onTip);
+  sec.addEventListener("pointerleave", sdHideTip);
+  sec.addEventListener("focusout", sdHideTip);
+  window.addEventListener("scroll", sdHideTip, { passive: true });
+  if ("ResizeObserver" in window) new ResizeObserver(sdFit).observe($("sdList"));
+  wireSdOrga();
+}
+
+/* ---------- dashboard: the polls, and a new one ---------- */
+function sdResume(s, d) {
+  if (!d.resp) return "pas encore de réponse";
+  if (s.type === "yn") return sdKeys(s).map((key, i) => d.c[i] + " " + SD_YN[key].l.toLowerCase()).join(", ");
+  const max = Math.max.apply(null, d.c), tete = d.opts.filter((o, i) => d.c[i] === max);
+  if (s.type === "multi") return (tete.length > 1 ? "les plus cochés" : "le plus coché") + " : " + listeNoms(tete) + " (" + plural(max, "personne") + ")";
+  return (tete.length > 1 ? "à égalité en tête" : "en tête") + " : " + listeNoms(tete) + " (" + sdVoix(max) + ")";
+}
+function renderSdOrga() {
+  const box = $("sdOrgaList");
+  if (!box) return;
+  if (!sdPret()) { box.innerHTML = ""; return; }
+  const list = sdList();
+  if (!list.length) {
+    box.innerHTML = '<p class="tiny">Aucun sondage pour l\'instant&nbsp;: la rubrique « Sondages » est cachée aux invités.</p>';
+    return;
+  }
+  box.innerHTML = '<ul class="sd-olist">' + list.map((s) => {
+    const T = SD_TYPES[s.type], d = sdData(s, null), k = esc(s.id);
+    const nVotes = Object.values(D.votes).filter((v) => v.sondage === s.id).length;
+    const conf = SD.del === s.id
+      ? '<div class="confirm-line">Supprimer ce sondage' + (nVotes === 1 ? " et sa réponse" : nVotes ? " et ses " + nVotes + " réponses" : "") + "&nbsp;? Les invités ne le verront plus."
+        + ' <button class="btn btn-or btn-sm" type="button" data-act="sd-del-yes" data-id="' + k + '">Supprimer</button>'
+        + '<button class="btn btn-ghost btn-sm" type="button" data-act="sd-del-no">Annuler</button></div>'
+      : "";
+    return '<li class="sd-orow"><div class="sd-orow-t"><span class="sd-chip">' + T.chip + "</span><b>" + esc(cleanName(s.question)) + "</b>"
+      + "<small>" + plural(d.resp, T.unit[0], T.unit[1]) + " · " + esc(sdResume(s, d)) + (s.cree ? " · publié le " + esc(fmtVu(s.cree)) : "") + "</small></div>"
+      + '<div class="sd-orow-a"><button class="icon-btn" type="button" data-act="sd-voir" data-id="' + k + '">Voir</button>'
+      + '<button class="icon-btn danger" type="button" data-act="sd-del" data-id="' + k + '">Supprimer</button></div>' + conf + "</li>";
+  }).join("") + "</ul>";
+}
+// a poll goes with its votes
+async function sdSupprimer(sid) {
+  SD.del = null;
+  if (!D.sondages[sid]) { renderSdOrga(); return; }
+  try {
+    const b = F.writeBatch(db);
+    b.delete(ref("sondages", sid));
+    Object.values(D.votes).filter((v) => v.sondage === sid).forEach((v) => b.delete(ref("votes", v.id)));
+    await b.commit();
+    delete SD.edit[sid];
+    delete SD.draft[sid];
+    delete SD.table[sid];
+    toast("Sondage supprimé");
+  } catch (err) { toast(errText(err)); }
+  renderSdOrga();
+}
+
+function sdNewType() { const r = document.querySelector('input[name="sdNewType"]:checked'); return r ? r.value : "yn"; }
+function sdLireLignes() { SD.rows = Array.prototype.map.call($("sdNewRows").querySelectorAll("input"), (x) => x.value); }
+function sdDessinerLignes(focus) {
+  $("sdNewRows").innerHTML = SD.rows.map((v, i) =>
+    '<div class="sd-orow-in"><input type="text" maxlength="60" autocomplete="off" value="' + esc(v) + '" placeholder="Option ' + (i + 1) + '" aria-label="Option ' + (i + 1) + '">'
+      + '<button type="button" class="sd-rm" data-act="sd-rm-row" data-i="' + i + '" aria-label="Retirer l\'option ' + (i + 1) + '"' + (SD.rows.length <= 2 ? " disabled" : "") + ">×</button></div>").join("");
+  $("sdNewAdd").hidden = SD.rows.length >= SD_MAX;
+  if (focus != null) {
+    const ins = $("sdNewRows").querySelectorAll("input"), f = ins[Math.min(focus, ins.length - 1)];
+    if (f) f.focus();
+  }
+}
+function sdSyncType() {
+  const t = sdNewType();
+  $("sdNewYn").hidden = t !== "yn";
+  $("sdNewOpts").hidden = t === "yn";
+}
+async function sdPublier(ev) {
+  ev.preventDefault();
+  const msg = $("sdNewMsg"), q = cleanName($("sdNewQ").value).slice(0, 140), type = sdNewType();
+  if (q.length < 3) { setMsg(msg, "Écrivez la question.", true); $("sdNewQ").focus(); return; }
+  let options = [];
+  if (type !== "yn") {
+    sdLireLignes();
+    options = SD.rows.map((o) => cleanName(o).slice(0, 60)).filter(Boolean);
+    if (options.length < 2) {
+      setMsg(msg, "Il faut au moins deux options.", true);
+      const vide = Array.prototype.filter.call($("sdNewRows").querySelectorAll("input"), (x) => !cleanName(x.value))[0];
+      if (vide) vide.focus();
+      return;
+    }
+    if (new Set(options.map(norm)).size !== options.length) { setMsg(msg, "Deux options sont identiques.", true); return; }
+  }
+  const btn = ev.target.querySelector('button[type="submit"]');
+  busy(btn, true, "Publication…");
+  try {
+    await F.setDoc(newRef("sondages"), {
+      question: q, type: type, options: options, peutEtre: type === "yn" && $("sdNewMaybe").checked,
+      precision: cleanName($("sdNewPrec").value).slice(0, 90), cree: nowIso()
+    });
+    $("sdNewQ").value = "";
+    $("sdNewPrec").value = "";
+    $("sdNewMaybe").checked = true;
+    SD.rows = ["", ""];
+    sdDessinerLignes();
+    setMsg(msg, "Publié : le sondage est en tête de la rubrique « Sondages ».");
+    toast("Sondage publié");
+  } catch (err) {
+    setMsg(msg, errText(err), true);
+  } finally {
+    busy(btn, false);
+  }
+}
+function wireSdOrga() {
+  document.querySelectorAll('input[name="sdNewType"]').forEach((r) => r.addEventListener("change", sdSyncType));
+  $("sdNewAdd").addEventListener("click", () => {
+    sdLireLignes();
+    if (SD.rows.length < SD_MAX) SD.rows.push("");
+    sdDessinerLignes(SD.rows.length - 1);
+  });
+  $("sdNewRows").addEventListener("click", (ev) => {
+    const b = ev.target.closest('[data-act="sd-rm-row"]');
+    if (!b || SD.rows.length <= 2) return;
+    sdLireLignes();
+    const i = +b.getAttribute("data-i");
+    SD.rows.splice(i, 1);
+    sdDessinerLignes(i);
+  });
+  $("sdNew").addEventListener("submit", sdPublier);
+  $("sdOrgaList").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-act]");
+    if (!b) return;
+    const id = b.getAttribute("data-id");
+    switch (b.getAttribute("data-act")) {
+      case "sd-voir": scrollToId("sd-" + id); break;
+      case "sd-del": {
+        SD.del = id;
+        renderSdOrga();
+        const ok = $("sdOrgaList").querySelector('[data-act="sd-del-yes"]');
+        if (ok) ok.focus();
+        break;
+      }
+      case "sd-del-no": SD.del = null; renderSdOrga(); break;
+      case "sd-del-yes": sdSupprimer(id); break;
+      default: break;
+    }
+  });
+  sdDessinerLignes();
+  sdSyncType();
+}
+
+/* ============================================================
    ORGANIZERS — dashboard
    ============================================================ */
 const Orga = { sort: "arrivee", sel: null, confirm: null, open: {}, importData: null, famDiffere: false, pdjSel: null, pdjQ: "" };
@@ -2845,6 +3390,7 @@ Orga.render = function () {
   renderTimeline();
   renderPending();
   renderPdjRecap();
+  renderSdOrga();
   renderDemandes();
   renderFamilles();
 };
@@ -3230,6 +3776,7 @@ function planDeplacement(pid, vers) {
     partagees: mails.filter((a) => restent(a.personnes).length),
     apports: Object.values(D.apports).filter((a) => a.espace === pid),
     idees: Object.values(D.idees).filter((d) => d.espace === pid),
+    votes: Object.values(D.votes).filter((v) => v.espace === pid),
     accesVers: Object.values(D.acces).filter((a) => a.famille === vers).length + suivent.length
   };
 }
@@ -3239,6 +3786,7 @@ function texteDeplacement(p) {
   const suit = ["ses dates"];
   if (n) suit.push(n === 1 ? "son plat ou apport" : "ses " + n + " plats ou apports");
   if (k) suit.push(k === 1 ? "son idée" : "ses " + k + " idées");
+  if (p.votes.length) suit.push(p.votes.length === 1 ? "sa réponse au sondage" : "ses réponses aux sondages");
   const quoi = listeNoms(suit);
   let t = "Déplacer " + p.e.nom + " vers la famille " + nomFamille(p.vers) + sp + "? " + quoi.charAt(0).toUpperCase() + quoi.slice(1) + " suivent.";
   if (p.suivent.length === 1) t += " L'adresse " + p.suivent[0].id + " suit aussi.";
@@ -3277,6 +3825,7 @@ async function confirmer() {
       b.delete(ref("espaces", c.id));
       Object.values(D.apports).filter((a) => a.espace === c.id).forEach((a) => b.delete(ref("apports", a.id)));
       Object.values(D.idees).filter((d) => d.espace === c.id).forEach((d) => b.delete(ref("idees", d.id)));
+      Object.values(D.votes).filter((v) => v.espace === c.id).forEach((v) => b.delete(ref("votes", v.id)));
       Object.values(D.acces).filter((a) => (a.personnes || []).indexOf(c.id) !== -1).forEach((a) => {
         b.update(ref("acces", a.id), { personnes: a.personnes.filter((x) => x !== c.id) });
       });
@@ -3295,6 +3844,7 @@ async function confirmer() {
       b.update(ref("espaces", c.id), { famille: c.vers, maj: now });
       p.apports.forEach((a) => b.update(ref("apports", a.id), { famille: c.vers, maj: now }));
       p.idees.forEach((d) => b.update(ref("idees", d.id), { famille: c.vers }));
+      p.votes.forEach((v) => b.update(ref("votes", v.id), { famille: c.vers }));
       p.suivent.forEach((a) => b.update(ref("acces", a.id), { famille: c.vers }));
       await b.commit();
       Orga.open[c.vers] = true;
@@ -3428,13 +3978,15 @@ function exportJson() {
     acces: strip(D.acces),
     espaces: strip(D.espaces),
     apports: strip(D.apports),
-    idees: strip(D.idees)
+    idees: strip(D.idees),
+    sondages: strip(D.sondages),
+    votes: strip(D.votes)
   };
   telecharger("reveillon-sauvegarde-" + nowIso().slice(0, 10) + ".json", JSON.stringify(out, null, 1), "application/json");
 }
 
 /* ---------- import ---------- */
-const IMPORT_COLS = ["contenu", "familles", "acces", "espaces", "apports", "idees"];
+const IMPORT_COLS = ["contenu", "familles", "acces", "espaces", "apports", "idees", "sondages", "votes"];
 function onImportFile(file) {
   const box = $("importBox");
   const reader = new FileReader();
@@ -3453,6 +4005,7 @@ function onImportFile(file) {
       + "<ul>"
       + "<li>" + plural(n("familles"), "famille") + ", " + plural(n("espaces"), "personne") + ", " + plural(n("acces"), "adresse") + "</li>"
       + "<li>" + plural(n("apports"), "plat ou apport", "plats ou apports") + ", " + plural(n("idees"), "idée") + "</li>"
+      + (n("sondages") ? "<li>" + plural(n("sondages"), "sondage") + ", " + plural(n("votes"), "réponse") + "</li>" : "")
       + "<li>Le contenu réservé aux invités (adresse, contacts)</li>"
       + "</ul>"
       + '<p class="tiny" style="margin-top:.6rem">Chaque document du fichier remplace celui qui porte le même identifiant ; le reste n\'est pas touché.</p>'
@@ -3705,7 +4258,7 @@ function wireLinks() {
 }
 
 function wireNav() {
-  const ids = ["accueil", "sejour", "venir", "region", "boued", "espace", "contact", "orga"];
+  const ids = ["accueil", "sejour", "venir", "region", "boued", "sondages", "espace", "contact", "orga"];
   const links = [].slice.call(document.querySelectorAll(".nav-desktop a, .tabbar a"));
   const mark = (id) => { links.forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + id)); };
   if ("IntersectionObserver" in window) {
@@ -3919,6 +4472,7 @@ function boot() {
   wireGeneral();
   wirePeek();
   wirePdj();
+  wireSondages();
   const quand = texteOuverture();
   if (quand) $("soonWhen").textContent = "Votre invitation s'ouvrira ici " + quand + ".";
   armerOuverture();
