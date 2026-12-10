@@ -11,6 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Karla:wght@400;500;700&display=swap">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="mon-espace.css">
 <link rel="modulepreload" href="firebase.js">
 </head>
 <body data-phase="boot">
@@ -452,8 +453,8 @@
   <div class="wrap">
     <div class="sec-head">
       <p class="eyebrow">Mon espace</p>
-      <h2>Vos nuits et votre plat</h2>
-      <p class="lede">Vos plats s'affichent dans «&nbsp;Qui apporte quoi&nbsp;»&nbsp;; vos dates aident <span data-hote></span> à organiser les couchages. Vous pouvez aussi remplir l'espace de vos proches.</p>
+      <h2>Vos nuits, votre petit-déj et votre plat</h2>
+      <p class="lede">Vos plats s'affichent dans «&nbsp;Qui apporte quoi&nbsp;»&nbsp;; vos dates aident <span data-hote></span> à organiser les couchages, et votre petit-déj à faire les courses. Vous pouvez aussi remplir l'espace de vos proches.</p>
     </div>
 
     <div id="espaceState"></div>
@@ -482,6 +483,9 @@
 
       <div class="space-grid">
         <section class="panel panel-nuits" id="pNuits" aria-labelledby="hNuits">
+          <!-- once the nights are answered: a summary card (filled by app.js), "Modifier" opens the calendar again -->
+          <div class="nd" id="nightsDone" hidden></div>
+          <div id="nightsEdit">
           <h4 id="hNuits">Nuits au gîte</h4>
           <p class="hint">Le gîte est réservé du mercredi 30 décembre, 16&nbsp;h, au vendredi 1er janvier, 16&nbsp;h&nbsp;: 30&nbsp;€ la nuit, deux nuits (60&nbsp;€) au plus. Vous pouvez aussi arriver plus tôt ou rester plus tard, du 29 décembre au 3 janvier.</p>
           <div class="seg" role="group" aria-label="Dormez-vous au gîte ?" style="margin-top:.95rem" id="nuitsMode">
@@ -497,11 +501,16 @@
           <div class="form-actions nights-actions" id="nightsActions">
             <button class="btn btn-ghost" type="button" data-act="save-nights" id="saveNights">Enregistrer les nuits</button>
             <button class="linklike" type="button" data-act="reset-nights" id="resetNights" hidden>Annuler les changements</button>
+            <button class="linklike" type="button" data-act="close-nights" id="closeNights" hidden>Revenir au résumé</button>
             <span class="form-msg" id="nightsMsg" role="status"></span>
+          </div>
           </div>
         </section>
 
-        <section class="panel" id="pPlats" aria-labelledby="hPlats">
+        <!-- breakfast: filled by app.js (catalogue, basket, or the saved breakfast) -->
+        <section class="panel panel-pdj" id="pPdj" aria-label="Petit-déjeuner"></section>
+
+        <section class="panel panel-plats" id="pPlats" aria-labelledby="hPlats">
           <h4 id="hPlats">Ce que j'apporte au buffet du 31:</h4>
           <p class="hint">Un plat complet, comme «&nbsp;Salade de lentilles&nbsp;» ou «&nbsp;Charlotte aux framboises&nbsp;», plutôt qu'un ingrédient.</p>
           <ul class="mine" id="myDishes"></ul>
@@ -528,6 +537,22 @@
           </form>
         </section>
 
+        <div class="space-side">
+        <!-- Tricount: placeholder link. The real one goes in Firebase (contenu › site › field "tricount"): it replaces this one -->
+        <section class="panel panel-tri" id="pTricount" aria-labelledby="hTricount">
+          <div class="tri-hd">
+            <span class="tri-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4L6 21z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></span>
+            <div>
+              <h4 id="hTricount">Les comptes du buffet</h4>
+              <p class="hint">Le Tricount équilibre les dépenses du buffet du 31&nbsp;: ajoutez-y ce que vous avez acheté, l'appli calcule qui doit combien à qui.</p>
+            </div>
+          </div>
+          <a class="btn btn-or tri-btn" id="tricountLink" href="https://tricount.com/LIEN-A-REMPLACER" target="_blank" rel="noopener">
+            Ouvrir le Tricount
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+          </a>
+        </section>
+
         <section class="panel" id="pAutre" aria-labelledby="hAutre">
           <h4 id="hAutre">J'apporte aussi</h4>
           <p class="hint">Matériel, jeux, déco, musique&nbsp;: tout ce qui ne se mange pas.</p>
@@ -547,6 +572,7 @@
           </form>
           <p class="form-msg" id="nameMsg" role="status" style="margin-top:.7rem"></p>
         </section>
+        </div>
       </div>
     </div>
   </div>
@@ -566,7 +592,7 @@
     <div class="sec-head">
       <p class="eyebrow">Organisation</p>
       <h2>Tableau de bord</h2>
-      <p class="lede">Qui dort au gîte et quand, les participations, les familles et leurs adresses.</p>
+      <p class="lede">Qui dort au gîte et quand, les petits-déjeuners, les participations, les familles et leurs adresses.</p>
     </div>
 
     <div id="orgaGate">
@@ -614,6 +640,24 @@
         <div class="pend" id="orgaPending"></div>
       </div>
 
+      <!-- breakfasts: filled by app.js -->
+      <div class="oblock pdjr" id="pdjRecap">
+        <h3>Petits-déjeuners</h3>
+        <p class="hint">Ce que chacun prendra au petit-déjeuner, matin par matin selon ses nuits&nbsp;: le matin du 31 pour la nuit du 30, le matin du 1er pour la nuit du 31. Les tartinables comptent en personnes. Touchez un article pour voir qui l'a choisi.</p>
+        <div class="pdjr-tiles" id="pdjTiles"></div>
+        <div class="pdjr-card" id="pdjTable"></div>
+        <h4 class="pdjr-h">Qui veut quoi</h4>
+        <div class="pdjr-tools">
+          <label class="pdjr-search" for="pdjQ">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+            <input id="pdjQ" type="search" autocomplete="off" placeholder="Une personne ou un article" aria-label="Chercher une personne ou un article">
+          </label>
+          <button class="btn btn-ghost btn-sm" type="button" data-act="csv-pdj">Exporter le petit-déj (CSV)</button>
+        </div>
+        <div class="pdjr-card"><ul class="pdjr-people" id="pdjPeople"></ul></div>
+        <div class="pend" id="pdjPend"></div>
+      </div>
+
       <div class="oblock" id="demandesBlock" hidden>
         <h3>Demandes d'accès</h3>
         <p class="hint">Des personnes ont tapé une adresse qui n'est pas sur la liste. Rattachez l'adresse à une famille pour leur ouvrir le site.</p>
@@ -640,6 +684,7 @@
         <div class="orga-actions">
           <button class="btn btn-ghost btn-sm" type="button" data-act="csv-stays">Exporter les séjours (CSV)</button>
           <button class="btn btn-ghost btn-sm" type="button" data-act="csv-items">Exporter le buffet (CSV)</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-act="csv-pdj">Exporter le petit-déj (CSV)</button>
           <button class="btn btn-ghost btn-sm" type="button" data-act="json-export">Sauvegarde complète (JSON)</button>
           <label class="btn btn-ghost btn-sm file-btn">Importer un fichier (JSON)<input type="file" id="importFile" accept="application/json,.json"></label>
         </div>
