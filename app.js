@@ -2259,7 +2259,7 @@ function pdjChoixHtml(e, st, ms, saved) {
     + '<div class="seg" role="group" aria-label="Présentation de la liste">'
     + '<button type="button" data-act="pdj-vue" data-v="liste" data-fk="pdj-vue-liste" aria-pressed="' + (PDJ_VUE.v === "liste") + '">' + ICON_LISTE + "Liste</button>"
     + '<button type="button" data-act="pdj-vue" data-v="icones" data-fk="pdj-vue-icones" aria-pressed="' + (PDJ_VUE.v === "icones") + '">' + ICON_GRILLE + "Icônes</button></div></div>"
-    + '<p class="hint">' + esc(hoteCap()) + " prépare les petits-déjeuners, servis au gîte " + quand
+    + '<p class="hint">' + esc(hoteCap()) + " s'occupe des petits-déjeuners, servis au gîte " + quand
     + "&nbsp;: composez le petit-déj d'un matin en glissant les articles dans le panier, ou en les touchant.</p>"
     + '<div class="pdj-grid"><div class="pdj-carte">' + pdjCarteHtml(st)
     + '<p class="pdj-none"><button class="linklike" type="button" data-act="pdj-rien" data-fk="pdj-rien">'
