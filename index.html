@@ -33,6 +33,7 @@
       <a href="#venir">Venir</a>
       <a href="#region">La région</a>
       <a href="#boued">Qui apporte quoi</a>
+      <a href="#sondages" data-sd-nav hidden>Sondages</a>
       <a href="#espace">Mon espace</a>
       <a href="#contact">Contact</a>
       <a href="#orga" id="navOrga" hidden>Organisation</a>
@@ -446,6 +447,19 @@
   </div>
 </section>
 
+<!-- ============ POLLS (v20) — hidden while there is no poll; filled by app.js ============ -->
+<section class="band" id="sondages" hidden>
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow">Sondages</p>
+      <h2>Votre avis</h2>
+      <p class="lede">Les questions des organisateurs. Répondez une fois&nbsp;: ensuite vous voyez les résultats, et vous pouvez changer d'avis à tout moment.</p>
+    </div>
+    <p class="sd-who" id="sdWho" hidden></p>
+    <div class="sd-list" id="sdList"></div>
+  </div>
+</section>
+
 <div class="frieze" aria-hidden="true"></div>
 
 <!-- ============ MY SPACE ============ -->
@@ -658,6 +672,55 @@
         <div class="pend" id="pdjPend"></div>
       </div>
 
+      <!-- v20 — polls: the list is filled by app.js -->
+      <div class="oblock" id="sdOrga">
+        <h3>Sondages</h3>
+        <p class="hint">Posez une question aux invités. La rubrique «&nbsp;Sondages&nbsp;» apparaît dans le menu dès le premier sondage publié, et disparaît si vous les supprimez tous. Chacun répond une fois, pour lui ou pour un proche, puis voit les résultats et peut changer d'avis.</p>
+        <div id="sdOrgaList"></div>
+        <form class="sd-new" id="sdNew" novalidate>
+          <h4>Nouveau sondage</h4>
+          <div class="sd-new-grid">
+            <div class="sd-new-col">
+              <div class="field">
+                <label class="lab" for="sdNewQ">Question</label>
+                <input id="sdNewQ" type="text" maxlength="140" autocomplete="off" placeholder="Ex. : On fait une galette des rois le 2 janvier ?">
+              </div>
+              <fieldset class="sd-types">
+                <legend class="lab">Type de réponse</legend>
+                <label><input type="radio" name="sdNewType" value="yn" checked><span>
+                  <svg viewBox="0 0 64 30" aria-hidden="true"><rect x="0" y="9" width="34" height="12" rx="3" fill="#E0802E"/><rect x="36" y="9" width="10" height="12" rx="3" fill="#3987e5"/><rect x="48" y="9" width="16" height="12" rx="3" fill="#d55181"/></svg>
+                  <b>Oui / Non</b><small>Une barre coupée en deux ou trois, repère à 50&nbsp;%.</small></span></label>
+                <label><input type="radio" name="sdNewType" value="one"><span>
+                  <svg viewBox="0 0 64 30" aria-hidden="true"><rect x="4" y="2" width="8" height="26" rx="2" fill="#F2A03D"/><rect x="18" y="10" width="8" height="18" rx="2" fill="#5A7E9F"/><rect x="32" y="15" width="8" height="13" rx="2" fill="#5A7E9F"/><rect x="46" y="20" width="8" height="8" rx="2" fill="#5A7E9F"/></svg>
+                  <b>Choix unique</b><small>Une seule réponse&nbsp;; barres classées, la première en or.</small></span></label>
+                <label><input type="radio" name="sdNewType" value="multi"><span>
+                  <svg viewBox="0 0 64 30" aria-hidden="true"><rect x="0" y="3" width="64" height="6" rx="3" fill="#E0802E" opacity=".22"/><rect x="0" y="3" width="50" height="6" rx="3" fill="#E0802E"/><rect x="0" y="12" width="64" height="6" rx="3" fill="#E0802E" opacity=".22"/><rect x="0" y="12" width="36" height="6" rx="3" fill="#E0802E"/><rect x="0" y="21" width="64" height="6" rx="3" fill="#E0802E" opacity=".22"/><rect x="0" y="21" width="20" height="6" rx="3" fill="#E0802E"/></svg>
+                  <b>Choix multiples</b><small>Plusieurs cases&nbsp;; une jauge par option.</small></span></label>
+              </fieldset>
+            </div>
+            <div class="sd-new-col">
+              <div id="sdNewYn">
+                <span class="lab">Réponses</span>
+                <label class="check sd-maybe"><input type="checkbox" id="sdNewMaybe" checked> Proposer aussi «&nbsp;Peut-être&nbsp;»</label>
+              </div>
+              <div id="sdNewOpts" hidden>
+                <span class="lab">Options <small>(de 2 à 8)</small></span>
+                <div id="sdNewRows"></div>
+                <button type="button" class="linklike" id="sdNewAdd">+ Ajouter une option</button>
+              </div>
+              <div class="field">
+                <label class="lab" for="sdNewPrec">Précision <small>(facultatif)</small></label>
+                <input id="sdNewPrec" type="text" maxlength="90" autocomplete="off" placeholder="Ex. : Répondez avant le 20 décembre.">
+              </div>
+              <div class="sd-new-foot">
+                <button class="btn btn-or" type="submit">Publier le sondage</button>
+                <p class="form-msg" id="sdNewMsg" role="status"></p>
+              </div>
+            </div>
+          </div>
+        </form>
+      </div>
+
       <div class="oblock" id="demandesBlock" hidden>
         <h3>Demandes d'accès</h3>
         <p class="hint">Des personnes ont tapé une adresse qui n'est pas sur la liste. Rattachez l'adresse à une famille pour leur ouvrir le site.</p>
@@ -730,6 +793,10 @@
   <a href="#boued" data-sec="boued">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11h16"/><path d="M5 11a7 7 0 0 1 14 0"/><path d="M3 15h18"/><path d="M6 19h12"/></svg>
     Buffet
+  </a>
+  <a href="#sondages" data-sec="sondages" data-sd-nav hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16"/><path d="M7 16V9"/><path d="M12 16V5"/><path d="M17 16v-4"/></svg>
+    Sondages
   </a>
   <a href="#espace" data-sec="espace">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>
