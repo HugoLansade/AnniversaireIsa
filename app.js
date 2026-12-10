@@ -2985,7 +2985,6 @@ function sdCardHtml(s, e) {
 function sdWhoHtml(e) {
   if (!e) return S.admin ? "Vous êtes en organisation sans espace personnel&nbsp;: ouvrez l'espace d'une personne depuis le tableau de bord pour répondre à sa place." : "";
   if (G.vue !== G.moi) return "Vous répondez pour <b>" + esc(prenomDe(e)) + "</b>, dont l'espace est ouvert dans <a href=\"#espace\">Mon espace</a>.";
-  if (familleEspaces(e.famille).length > 1) return "Vous répondez pour vous, <b>" + esc(prenomDe(e)) + "</b>. Pour répondre à la place d'un proche, ouvrez son espace dans <a href=\"#espace\">Mon espace</a>.";
   return "";
 }
 
