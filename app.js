@@ -15,8 +15,8 @@ const CONFIG = {
   prixNuit: 30,
   sejourDu: "2026-12-30",      // first night at the gîte
   sejourAu: "2027-01-01",      // departure: guests sleep 0, 1 or 2 nights (30 and/or 31 December)
-  plusDu: "2026-12-28",        // extra nights, an indication only (never counted, never charged):
-  plusAu: "2027-01-05"         // from the night of 28 December up to the night of 4 January (departure on the 5th)
+  plusDu: "2026-12-29",        // extra nights, an indication only (never counted, never charged):
+  plusAu: "2027-01-03"         // from the night of 29 December up to the night of 2 January (departure on the 3rd)
 };
 
 const POIS = [
@@ -109,10 +109,143 @@ const IDEAS = [
   { cat:"boisson", label:"Cocktail",               keys:["cocktail"] }
 ];
 
+/* Breakfast: what a guest can put in their basket. The basket is the same every morning at the gîte
+   (31 December after the night of the 30th, 1 January after the night of the 31st).
+   u: [singular, plural], the unit counted per morning (max: at most that many per morning);
+   no u: something on the table to share, counted in people. */
+const PDJ_FAMILLES = [
+  { id:"boire",    nom:"À boire" },
+  { id:"boulange", nom:"Boulangerie" },
+  { id:"table",    nom:"Sur la table" }
+];
+const PDJ = [
+  { id:"cafe",       nom:"Café",                   fam:"boire",    sub:"par tasse",           u:["tasse","tasses"], max:3 },
+  { id:"the",        nom:"Thé",                    fam:"boire",    sub:"par tasse",           u:["tasse","tasses"], max:3 },
+  { id:"choco",      nom:"Chocolat chaud",         fam:"boire",    sub:"par bol",             u:["bol","bols"], max:2 },
+  { id:"jus",        nom:"Jus d'orange",           fam:"boire",    sub:"par verre",           u:["verre","verres"], max:3 },
+  { id:"lait",       nom:"Lait",                   fam:"boire",    sub:"par verre",           u:["verre","verres"], max:3 },
+  { id:"avoine",     nom:"Lait d'avoine",          fam:"boire",    sub:"par verre · végétal", u:["verre","verres"], max:3 },
+  { id:"pain",       nom:"Pain",                   fam:"boulange", sub:"par tranche",         u:["tranche","tranches"], max:4 },
+  { id:"painsg",     nom:"Pain sans gluten",       fam:"boulange", sub:"par tranche",         u:["tranche","tranches"], max:4 },
+  { id:"croissant",  nom:"Croissant",              fam:"boulange", sub:"à la pièce",          u:["croissant","croissants"], max:3 },
+  { id:"pac",        nom:"Pain au chocolat",       fam:"boulange", sub:"à la pièce",          u:["pièce","pièces"], max:3 },
+  { id:"kouign",     nom:"Kouign-amann",           fam:"boulange", sub:"par part",            u:["part","parts"], max:2 },
+  { id:"crepes",     nom:"Crêpes",                 fam:"boulange", sub:"à la pièce",          u:["crêpe","crêpes"], max:4 },
+  { id:"beurre",     nom:"Beurre demi-sel",        fam:"table",    sub:"à partager" },
+  { id:"confiture",  nom:"Confiture",              fam:"table",    sub:"à partager" },
+  { id:"caramel",    nom:"Caramel au beurre salé", fam:"table",    sub:"à partager" },
+  { id:"yaourt",     nom:"Yaourt",                 fam:"table",    sub:"par pot",             u:["pot","pots"], max:2 },
+  { id:"clementine", nom:"Clémentine",             fam:"table",    sub:"à la pièce",          u:["clémentine","clémentines"], max:4 },
+  { id:"oeuf",       nom:"Œuf à la coque",         fam:"table",    sub:"à la pièce",          u:["œuf","œufs"], max:2 }
+];
+const PDJ_ITEM = {};
+PDJ.forEach((it, i) => { it.idx = i; PDJ_ITEM[it.id] = it; });
+const PDJ_AUTRE_MAX = 4;      // portions of a food the guest adds themselves
+const PDJ_AUTRES_MAX = 10;    // foods a guest can add (the Firestore rules allow 12)
+
+/* Breakfast icons, 48 × 48, coloured with the --f-… tokens of mon-espace.css */
+const fl = (c) => 'style="fill:var(--f-' + c + ')"';
+const st = (c, w) => 'fill="none" style="stroke:var(--f-' + c + ')" stroke-width="' + (w || 2) + '"';
+const fs = (f, s, w) => 'style="fill:var(--f-' + f + ');stroke:var(--f-' + s + ')" stroke-width="' + (w || 1.5) + '"';
+const VAPEUR = (a, b) => `<path d="M${a} 6c-1.6 2.4 1.6 4 0 6.4M${b} 6c-1.6 2.4 1.6 4 0 6.4" ${st("steam", 2)}/>`;
+const PDJ_IC = {
+  cafe: VAPEUR(19, 25.5)
+    + `<path d="M35 22.5h2a4.5 4.5 0 0 1 0 9h-3" ${st("porc", 3)}/>`
+    + `<path d="M10 18h25v10a10 10 0 0 1-10 10h-5a10 10 0 0 1-10-10z" ${fl("porc")}/>`
+    + `<path d="M12.5 20.5h20" ${st("coffee", 3)}/>`
+    + `<path d="M7 41h31" ${st("porc", 3)}/>`,
+  the: `<path d="M33 20h2.5a5 5 0 0 1 0 10H33" ${st("mug", 3)}/>`
+    + `<rect x="11" y="15" width="22" height="25" rx="4" ${fl("mug")}/>`
+    + `<rect x="13" y="17" width="18" height="3" rx="1.5" ${fl("tea")}/>`
+    + `<path d="M27 18v-7.5" ${st("steam", 1.4)}/>`
+    + `<rect x="24" y="4" width="6" height="7" rx="1" ${fl("butter")}/>`,
+  choco: VAPEUR(20, 27)
+    + `<rect x="17" y="35" width="14" height="5" rx="1.5" ${fl("porc")}/>`
+    + `<path d="M7 19h34c0 10-7.6 18-17 18S7 29 7 19z" ${fl("porc")}/>`
+    + `<path d="M10.5 26h27" ${st("blue", 2.5)}/>`
+    + `<path d="M13 30.5h22" ${st("blue", 1.4)}/>`
+    + `<ellipse cx="24" cy="19" rx="16" ry="2.6" ${fl("choco")}/>`,
+  jus: `<path d="M13 11h20l-2.6 29.5a2 2 0 0 1-2 1.5H17.6a2 2 0 0 1-2-1.5z" ${fs("orange", "blue-l", 1.5)}/>`
+    + `<path d="M13.4 12h19.2l-.35 4H13.75z" ${fl("glass")}/>`
+    + `<circle cx="33" cy="11" r="6.5" ${fs("orange-l", "orange", 1.5)}/>`
+    + `<path d="M33 5.5v11M27.5 11h11M29.1 7.1l7.8 7.8M36.9 7.1l-7.8 7.8" ${st("orange", 1)}/>`,
+  lait: `<rect x="18" y="4" width="12" height="5" rx="1.2" ${fl("blue")}/>`
+    + `<path d="M19 9h10v4l4.5 6v20a4 4 0 0 1-4 4h-11a4 4 0 0 1-4-4V19l4.5-6z" ${fl("milk")}/>`
+    + `<rect x="14.5" y="25" width="19" height="9" ${fl("blue-l")}/>`,
+  avoine: `<path d="M13 16l5-8h12l5 8z" ${fl("oat-d")}/>`
+    + `<rect x="26" y="4.5" width="5" height="4" rx="1" ${fl("leaf-d")}/>`
+    + `<rect x="13" y="16" width="22" height="27" rx="1.5" ${fl("oat")}/>`
+    + `<path d="M24 38c-5.5-2.5-6-9.5 0-14 6 4.5 5.5 11.5 0 14z" ${fl("leaf")}/>`
+    + `<path d="M24 38v-11" ${st("leaf-d", 1.5)}/>`,
+  pain: `<g transform="rotate(-28 24 24)"><rect x="3" y="18.5" width="42" height="11" rx="5.5" ${fs("crust", "crust-d", 1.5)}/>`
+    + `<path d="M11 21.5l3 5M19 21.5l3 5M27 21.5l3 5M35 21.5l3 5" ${st("crust-l", 2)}/></g>`,
+  painsg: `<path d="M12 22c-5-1.5-5-12 4-12.5h16c9 .5 9 11 4 12.5V40a2 2 0 0 1-2 2H14a2 2 0 0 1-2-2z" ${fl("crust")}/>`
+    + `<path d="M15 23.5c-3-1-3-8.5 2.5-9h13c5.5.5 5.5 8 2.5 9V39H15z" ${fl("crust-l")}/>`
+    + `<circle cx="35" cy="35" r="7.5" ${fs("leaf", "ring", 2)}/>`
+    + `<text x="35" y="38" text-anchor="middle" font-size="8" font-weight="700" font-family="Karla,system-ui,sans-serif" ${fl("ink-d")}>SG</text>`,
+  croissant: `<g ${fs("crust", "crust-d", 1.5)}>`
+    + `<ellipse cx="9.5" cy="31" rx="3.2" ry="6" transform="rotate(-50 9.5 31)"/>`
+    + `<ellipse cx="38.5" cy="31" rx="3.2" ry="6" transform="rotate(50 38.5 31)"/>`
+    + `<ellipse cx="15.5" cy="26.5" rx="5" ry="8" transform="rotate(-30 15.5 26.5)"/>`
+    + `<ellipse cx="32.5" cy="26.5" rx="5" ry="8" transform="rotate(30 32.5 26.5)"/>`
+    + `<ellipse cx="24" cy="24" rx="7" ry="10"/></g>`,
+  pac: `<rect x="7" y="15" width="34" height="19" rx="6" ${fs("crust", "crust-d", 1.5)}/>`
+    + `<rect x="4" y="22.5" width="5" height="4" rx="1.2" ${fl("choco")}/>`
+    + `<rect x="39" y="22.5" width="5" height="4" rx="1.2" ${fl("choco")}/>`
+    + `<path d="M11 20.5c6-2 20-2 26 0" ${st("crust-l", 2)}/>`
+    + `<path d="M10 28.5h28" ${st("crust-d", 1.2)}/>`,
+  kouign: `<rect x="10" y="11" width="28" height="28" rx="9" ${fs("caramel", "caramel-d", 1.5)}/>`
+    + `<path d="M10.5 25c7 .5 11-4 13.5-13.5M37.5 25c-7-.5-11 4-13.5 13.5M24 11.5c.5 7 5 11 13.5 13.5M24 38.5c-.5-7-5-11-13.5-13.5" ${st("caramel-d", 1.6)}/>`
+    + `<path d="M17 17.5l1.5 1.5M30 30.5l1.5 1.5M31.5 16.5l-1 1.5" ${st("butter-l", 1.6)}/>`,
+  crepes: `<ellipse cx="24" cy="36" rx="19" ry="5" ${fl("porc")}/>`
+    + `<ellipse cx="24" cy="32" rx="15" ry="4.2" ${fs("crust-l", "crust", 1.5)}/>`
+    + `<ellipse cx="24" cy="28" rx="15" ry="4.2" ${fs("crust-l", "crust", 1.5)}/>`
+    + `<ellipse cx="24" cy="24" rx="15" ry="4.2" ${fs("crust-l", "crust", 1.5)}/>`
+    + `<rect x="20.5" y="18" width="7" height="5" rx="1.2" ${fl("butter")}/>`,
+  beurre: `<path d="M9 23l20-6 10 5-20 6z" ${fl("butter-l")}/>`
+    + `<path d="M9 23l10 5v10L9 33z" ${fl("butter")}/>`
+    + `<path d="M19 28l20-6v10l-20 6z" ${fl("butter-d")}/>`
+    + `<g ${fl("milk")}><circle cx="20" cy="21.5" r="1"/><circle cx="25" cy="22.5" r="1"/><circle cx="29" cy="20.5" r="1"/><circle cx="23" cy="25" r=".9"/><circle cx="16" cy="23.5" r=".9"/></g>`,
+  confiture: `<rect x="12.5" y="17" width="23" height="24" rx="5" ${fl("jam")}/>`
+    + `<rect x="11" y="10" width="26" height="8" rx="2" ${fl("milk")}/>`
+    + `<path d="M15 10.5v7M21 10.5v7M27 10.5v7M33 10.5v7" ${st("jam", 2)}/>`
+    + `<path d="M11.5 14h25" ${st("jam", 1.2)}/>`
+    + `<rect x="17" y="25" width="14" height="9" rx="1.5" ${fl("paper")}/>`,
+  caramel: `<rect x="12.5" y="17" width="23" height="24" rx="5" ${fl("caramel")}/>`
+    + `<rect x="11" y="11" width="26" height="7" rx="2" ${fl("crust-d")}/>`
+    + `<path d="M17 17.5v4.5a1.6 1.6 0 0 0 3.2 0v-4.5z" ${fl("caramel-d")}/>`
+    + `<rect x="17" y="25" width="14" height="9" rx="1.5" ${fl("paper")}/>`
+    + `<path d="M21 29.5h6" ${st("caramel-d", 1.6)}/>`,
+  yaourt: `<path d="M13 14h22l-3 25.5a2 2 0 0 1-2 1.5H18a2 2 0 0 1-2-1.5z" ${fl("milk")}/>`
+    + `<rect x="11" y="10" width="26" height="5" rx="1.5" ${fl("foil")}/>`
+    + `<path d="M15.6 24h16.8" ${st("blue", 2.5)}/>`
+    + `<path d="M16.4 29h15.2" ${st("blue-l", 1.5)}/>`,
+  clementine: `<circle cx="24" cy="27" r="14" ${fl("orange")}/>`
+    + `<path d="M15 24a10 10 0 0 1 5-6.5" ${st("orange-l", 2)}/>`
+    + `<g ${fl("orange-l")}><circle cx="18" cy="31" r=".9"/><circle cx="29" cy="32" r=".9"/><circle cx="23" cy="35" r=".9"/><circle cx="31" cy="23.5" r=".9"/><circle cx="25" cy="27" r=".9"/></g>`
+    + `<path d="M24 13c1.5-5 6.5-7.5 11-6.5-1.2 5-6 7.5-11 6.5z" ${fl("leaf")}/>`
+    + `<path d="M23.5 13.5v-3" ${st("leaf-d", 2)}/>`,
+  oeuf: `<ellipse cx="24" cy="20" rx="8.5" ry="11" ${fl("shell")}/>`
+    + `<path d="M13 25h22c0 6.5-5 11-11 11s-11-4.5-11-11z" ${fl("blue")}/>`
+    + `<path d="M24 36v5.5M17 42h14" ${st("blue", 3)}/>`,
+  // a food the guest adds themselves: a plate with cutlery
+  autre: `<path d="M8 9v7M10.5 9v7M13 9v7M8 16a2.5 2.5 0 0 0 5 0M10.5 18.5V39" ${st("porc", 2)}/>`
+    + `<circle cx="26.5" cy="25" r="12" ${fl("porc")}/>`
+    + `<circle cx="26.5" cy="25" r="7.5" ${st("blue-l", 1.5)}/>`
+    + `<path d="M43 9c-2.6 2-3 9.5 0 12.5V39" ${st("porc", 2.2)}/>`
+};
+function pdjIcone(id) {
+  return '<svg class="pdj-ic" viewBox="0 0 48 48" aria-hidden="true" focusable="false" stroke-linecap="round" stroke-linejoin="round">' + (PDJ_IC[id] || PDJ_IC.autre) + "</svg>";
+}
+
 const ICON_TURN = '<svg class="f-turn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20.5 3.5v4.4h-4.4"/></svg>';
 const ICON_HERMINE = '<svg class="b-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c-2 3.6-5.4 5.8-5.4 9.2 0 2.7 2.3 4.6 5.4 4.6s5.4-1.9 5.4-4.6c0-3.4-3.4-5.6-5.4-9.2Z" fill="currentColor"/><circle cx="6.6" cy="20" r="1.5" fill="currentColor"/><circle cx="12" cy="21.2" r="1.5" fill="currentColor"/><circle cx="17.4" cy="20" r="1.5" fill="currentColor"/></svg>';
 const ICON_CHECK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 5"/></svg>';
 const ICON_INFO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.2"/></svg>';
+const ICON_LISTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>';
+const ICON_GRILLE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg>';
+const ICON_PANIER = '<svg class="pdj-bk-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 10h17l-1.7 9.1a2 2 0 0 1-2 1.6H7.2a2 2 0 0 1-2-1.6z"/><path d="M8 10l3-6M16 10l-3-6"/><path d="M9 14v3.5M12 14v3.5M15 14v3.5"/></svg>';
+const ICON_CARET = '<svg class="pdjr-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>';
 
 /* ============================================================
    UTILITIES
@@ -163,6 +296,8 @@ function listeNoms(noms) {
   if (l.length < 2) return l.join("");
   return l.slice(0, -1).join(", ") + " et " + l[l.length - 1];
 }
+// "que Jeanne", "qu'Isabelle"
+function que(texte) { return /^[aeiouyàâéèêëîïôûœ]/i.test(texte) ? "qu'" + texte : "que " + texte; }
 function euros(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " €"; }
 function byNom(a, b) { return String(a.nom || a.id || "").localeCompare(String(b.nom || b.id || ""), "fr"); }
 function sansId(o) { const c = Object.assign({}, o); delete c.id; return c; }
@@ -272,8 +407,10 @@ function fmtVu(iso) {
 const NUITS = [];
 for (let n = dnum(CONFIG.sejourDu); n < dnum(CONFIG.sejourAu); n++) NUITS.push(dstr(n));
 function finNuit(nuit) { return dstr(dnum(nuit) + 1); }   // the morning after a night
+// The breakfast mornings: the morning after each party night (31 December and 1 January)
+const MATINS = NUITS.map(finNuit);
 
-/* Extra nights, before or after the party (28 and 29 December, 1 to 4 January). They only tell the
+/* Extra nights, before or after the party (29 December, 1 and 2 January). They only tell the
    organizers who stays on: they are never added to the nights, never charged, and never change a total. */
 const PLUS = [];
 for (let n = dnum(CONFIG.plusDu); n < dnum(CONFIG.plusAu); n++) { const j = dstr(n); if (NUITS.indexOf(j) === -1) PLUS.push(j); }
@@ -318,6 +455,9 @@ function applyContenu(data) {
   document.querySelectorAll('[data-c="lieu.nom"]').forEach((el) => { el.textContent = C.lieu.nom || "gîte"; });
   document.querySelectorAll('[data-c="lieu.adresse"]').forEach((el) => { el.textContent = C.lieu.adresse || ""; });
   document.querySelectorAll('[data-c="lieu.complet"]').forEach((el) => { el.textContent = complet; });
+  // Tricount: the "tricount" field of contenu/site (Firebase console) replaces the placeholder link written in index.html
+  const tri = $("tricountLink"), lienTri = String(C.raw.tricount || "").trim();
+  if (tri && /^https:\/\/\S+$/.test(lienTri)) tri.href = lienTri;
   // the invitation letter: paragraphs, **bold** allowed
   const lettre = Array.isArray(C.raw.lettre) ? C.raw.lettre : [];
   $("lettre").innerHTML = lettre.map((p) =>
@@ -357,7 +497,9 @@ const G = {
   asOrga: false,        // space opened from the dashboard
   draft: null, draftFor: null, draftTouched: false,
   dishCat: "sale", dishSoir: "31", editing: null, ideaRef: null,   // dishSoir: always "31", the only evening with a buffet
-  memes: {}             // relatives ticked in "Les mêmes dates pour"
+  memes: {},            // relatives ticked in "Les mêmes dates pour"
+  nuitsEdit: false,     // the nights calendar is open; once the nights are answered, the panel shows a summary
+  pdj: null             // the breakfast panel of the space shown: { for, editing, draft, msg, open, other, saving }
 };
 
 /* ============================================================
@@ -1053,7 +1195,7 @@ async function seDeconnecter() {
   await fermerSession();
   lsDel("ig.moi");
   Object.assign(S, { email: null, verifie: false, acces: null, familleNom: "", admin: false, orgaVisible: false, lien: null });
-  Object.assign(G, { moi: null, vue: null, asOrga: false, draft: null, draftFor: null, editing: null, ideaRef: null, memes: {} });
+  Object.assign(G, { moi: null, vue: null, asOrga: false, draft: null, draftFor: null, editing: null, ideaRef: null, memes: {}, nuitsEdit: false, pdj: null });
   updateOrgaUi();
   $("mailInput").value = "";
   setMsg($("mailMsg"), "");
@@ -1538,13 +1680,15 @@ function plusRuns(e) { return runsDe(nuitsPlusDe(e)); }
 function aDesNuits(e) { return !!e && !e.dortAilleurs && (nuitsDe(e).length > 0 || nuitsPlusDe(e).length > 0); }
 // has answered the nights question one way or the other
 function reponduNuits(e) { return !!e && (!!e.dortAilleurs || aDesNuits(e)); }
+// same answer to the nights question (to say "Mêmes dates que…")
+function nuitsCle(e) { return e.dortAilleurs ? "ailleurs" : JSON.stringify([nuitsDe(e), nuitsPlusDe(e)]); }
 
 function nuitsTexte(n) {
   if (!n.length) return "aucune nuit";
   if (n.length === 1) return "nuit du " + fmtShort(n[0]);
   return "nuits du " + n.map((nuit) => dayLabel(dparts(nuit).d)).join(" et du ") + " " + MOIS[dparts(n[n.length - 1]).m];
 }
-// "28 et 29 déc., puis 1er, 2 et 3 janv." (nights of those days)
+// "29 déc., puis 1er et 2 janv." (nights of those days)
 function joursTexte(nuits) {
   const groupes = [];
   nuits.forEach((nuit) => {
@@ -1564,7 +1708,7 @@ function rangeText(e) {
 
 // Draft of the nights panel, in the form of the calendar of the first version of the site: periods
 // (arrival day -> departure day). Only the nights of 30 and 31 December count (30 € each, 60 € at most);
-// the other nights (28 and 29 December, 1 to 4 January) are extra nights, an indication only.
+// the other nights (29 December, 1 and 2 January) are extra nights, an indication only.
 function makeDraft(e) {
   const nuits = (e.dortAilleurs ? [] : nuitsDe(e).concat(nuitsPlusDe(e))).sort();
   const periodes = runsDe(nuits).map((r, i) => ({ id: "s" + (i + 1), du: r.du, au: r.au }));
@@ -1589,6 +1733,15 @@ function draftNights(d) {   // every night of the draft, once, in order
 }
 const payantesDe = (nuits) => nuits.filter((j) => NUITS.indexOf(j) !== -1);   // 30 and 31 December: 30 € each
 const enPlusDe = (nuits) => nuits.filter((j) => PLUS.indexOf(j) !== -1);      // the others: extra nights
+// What is written to Firestore: the nights of 30 and 31 December as one stay (the only ones that count), then
+// one stay flagged plus: true per run of extra nights, an indication for the organizers, never counted or charged.
+// The import note ("départ non indiqué…") no longer applies once dates are chosen.
+function sejoursDepuis(nuits, aConfirmer) {
+  const paid = payantesDe(nuits), plus = enPlusDe(nuits);
+  const sejours = paid.length ? [{ id: "s1", du: paid[0], au: finNuit(paid[paid.length - 1]), aConfirmer: !!aConfirmer, note: "" }] : [];
+  runsDe(plus).forEach((r, i) => sejours.push({ id: "p" + (i + 1), du: r.du, au: r.au, aConfirmer: !!aConfirmer, note: "", plus: true }));
+  return sejours;
+}
 function draftKey(d) {
   if (!d) return "";
   if (d.dortAilleurs) return "ailleurs";
@@ -1622,6 +1775,7 @@ function renderSpace(e) {
     G.draftTouched = false;
     G.editing = null;
     G.memes = {};
+    G.nuitsEdit = false;
     $("profName").value = e.nom || "";
     $("dishName").value = "";
     $("dishNote").value = "";
@@ -1676,23 +1830,24 @@ function renderSpace(e) {
   const nbPlus = nuitsPlusDe(e).length;
   const nightsTxt = e.dortAilleurs ? "Aucune nuit au gîte"
     : (nuiteesOf(e) ? plural(nuiteesOf(e), "nuit") + " au gîte" : "Pas de nuit pendant la fête") + (nbPlus ? " · " + nbPlus + " en plus" : "");
-  const steps = [
-    { href: "#pNuits", done: nightsDone, txt: nightsDone ? nightsTxt : "Les nuits" },
-    { href: "#pPlats", done: dishes.length > 0, txt: dishes.length ? plural(dishes.length, "plat") + " au buffet" : "Un plat" },
-    { href: "#pAutre", done: autres.length > 0, txt: autres.length ? plural(autres.length, "autre apport") : "Autre (facultatif)" }
-  ];
+  const petitDej = pdjDe(e);
+  const steps = [{ href: "#pNuits", done: nightsDone, txt: nightsDone ? nightsTxt : "Les nuits" }];
+  if (matinsDe(e).length) steps.push({ href: "#pPdj", done: !!petitDej, txt: petitDej ? (petitDej.rien ? "Pas de petit-déj" : "Petit-déj choisi") : "Le petit-déj" });
+  steps.push({ href: "#pPlats", done: dishes.length > 0, txt: dishes.length ? plural(dishes.length, "plat") + " au buffet" : "Un plat" });
+  steps.push({ href: "#pAutre", done: autres.length > 0, txt: autres.length ? plural(autres.length, "autre apport") : "Autre (facultatif)" });
   $("spProgress").innerHTML = steps.map((s) =>
     '<li><a href="' + s.href + '" class="' + (s.done ? "done" : "") + '"><span class="tick">' + ICON_CHECK + "</span>" + esc(s.txt) + "</a></li>").join("");
 
   renderNuits();
   renderSame(e);
+  renderPdj(e);
   renderMyDishes(e);
   renderDishForm();
   renderOthers(e);
 }
 
 /* ---------- nights: the calendar ---------- */
-// Calendar days: from the first extra night (28 December) to the morning after the last one (5 January).
+// Calendar days: from the first extra night (29 December) to the morning after the last one (3 January).
 function calDays() {
   const out = [];
   for (let n = dnum(CONFIG.plusDu); n <= dnum(CONFIG.plusAu); n++) out.push(dstr(n));
@@ -1737,7 +1892,7 @@ function periodHtml(s, i, total) {
     ? "<b>" + plural(nuits.length, "nuit") + '</b><span class="muted">arrivée ' + fmtDay(s.du) + " · départ " + fmtDay(s.au) + "</span>"
       + '<span class="split">'
       + (paid.length ? '<span class="tag paid">' + plural(paid.length, "nuit") + " à " + CONFIG.prixNuit + " €</span>" : "")
-      + (plus.length ? '<span class="tag xtra">+ ' + plural(plus.length, "nuit") + " en plus, non organisée" + (plus.length > 1 ? "s" : "") + " par " + esc(hote()) + "</span>" : "")
+      + (plus.length ? '<span class="tag xtra">+ ' + plural(plus.length, "nuit") + " en plus</span>" : "")
       + "</span>"
     : (s.du ? '<span class="muted">Arrivée ' + fmtDay(s.du) + " · départ à choisir</span>" : '<span class="muted">Aucune date choisie</span>');
 
@@ -1747,7 +1902,7 @@ function periodHtml(s, i, total) {
     + '<div class="cal">'
     +   '<p class="cal-help">' + help + "</p>"
     +   '<div class="cal-head" aria-hidden="true"><span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span><span>D</span></div>'
-    +   '<div class="cal-grid" role="group" aria-label="Calendrier, du 28 décembre au 5 janvier">' + grid + "</div>"
+    +   '<div class="cal-grid" role="group" aria-label="' + esc("Calendrier, du " + fmtShort(CONFIG.plusDu) + " au " + fmtShort(CONFIG.plusAu)) + '">' + grid + "</div>"
     +   '<div class="cal-legend">'
     +     '<span><i></i>Jours de la fête, du 30 décembre au 1er janvier</span>'
     +     '<span><i class="sw paid"></i>Nuit à ' + CONFIG.prixNuit + " €</span>"
@@ -1758,10 +1913,79 @@ function periodHtml(s, i, total) {
     + "</div>";
 }
 
+/* Once the nights are answered, the panel folds into a summary card: number of nights, arrival and departure,
+   the stay drawn as a strip of days, the participation, and the relatives who have the same dates.
+   "Modifier" opens the calendar again. */
+function stripHtml(nuits) {
+  const first = dnum(nuits[0]), last = dnum(nuits[nuits.length - 1]) + 1, n = last - first + 1;
+  let bars = "", days = "";
+  nuits.forEach((j) => {
+    bars += '<span class="nd-bar' + (NUITS.indexOf(j) === -1 ? " xtra" : "") + '" style="--i:' + (dnum(j) - first) + '"></span>';
+  });
+  for (let k = first; k <= last; k++) {
+    const day = dstr(k), p = dparts(day);
+    const nuit = k === last ? dstr(k - 1) : day;   // the night that starts on this day (the night before, for the departure day)
+    const x = NUITS.indexOf(nuit) === -1;
+    const mois = k === first || p.d === 1;
+    days += '<div class="nd-day' + (x ? " x" : "") + (k === first || k === last ? " end" : "") + '">'
+      + '<span class="nd-w">' + JOURS[p.w] + '</span><span class="nd-d">' + dayLabel(p.d) + (mois ? " " + MOIS[p.m] : "") + "</span>"
+      + (day === "2026-12-31" ? '<span class="nd-rv">réveillon</span>' : "") + "</div>";
+  }
+  return '<div class="nd-strip" style="--n:' + n + '" role="img" aria-label="' + esc("Séjour du " + fmtDay(dstr(first)) + " au " + fmtDay(dstr(last))) + '">' + bars + days + "</div>";
+}
+
+function nightsDoneHtml(e) {
+  const autre = G.vue !== G.moi;
+  const tent = aConfirmerDe(e);
+  const pill = tent ? '<span class="nd-pill warn">À confirmer</span>' : '<span class="nd-pill ok">' + ICON_CHECK + "Enregistré</span>";
+  const lab = '<p class="nd-lab" id="hNuitsDone">Nuits au gîte ' + pill + "</p>";
+  const acts = '<div class="nd-acts"><button class="btn btn-ghost btn-sm" type="button" data-act="n-edit" data-fk="n-edit">Modifier</button></div>';
+  if (e.dortAilleurs) {
+    return '<div class="nd-grid"><div class="nd-main">' + lab
+      + '<p class="nd-big">' + (autre ? esc(prenomDe(e)) + " dort ailleurs" : "Vous dormez ailleurs") + "</p>"
+      + '<p class="nd-sub">' + (autre ? "Vient" : "Vous venez") + " à la fête sans dormir au gîte.</p></div>" + acts + "</div>";
+  }
+  const paid = nuitsDe(e), xtra = nuitsPlusDe(e), toutes = paid.concat(xtra).sort();
+  const meta = [];
+  if (!e.hote) meta.push(paid.length ? "<b>" + euros(paid.length * CONFIG.prixNuit) + "</b> de participation" : "Aucune participation : ces nuits ne sont pas facturées");
+  if (xtra.length) meta.push("dont " + plural(xtra.length, "nuit") + " en plus, non organisée" + (xtra.length > 1 ? "s" : "") + " par " + esc(hote()));
+  const cle = nuitsCle(e);
+  const memes = familleEspaces(e.famille).filter((m) => m.id !== e.id && reponduNuits(m) && nuitsCle(m) === cle).map(prenomDe);
+  if (memes.length) meta.push("Mêmes dates " + esc(que(listeNoms(memes))));
+  return '<div class="nd-grid"><div class="nd-main">' + lab
+    + '<p class="nd-big">' + plural(toutes.length, "nuit") + "</p>"
+    + '<p class="nd-sub">Arrivée ' + fmtDay(toutes[0]) + " · départ " + fmtDay(finNuit(toutes[toutes.length - 1])) + "</p></div>"
+    + '<div class="nd-mid">' + stripHtml(toutes) + "</div>" + acts + "</div>"
+    + (meta.length ? '<ul class="nd-meta">' + meta.map((m) => "<li>" + m + "</li>").join("") + "</ul>" : "")
+    + (tent ? '<div class="nd-nudge"><span>' + (autre ? "Ses dates sont" : "Vos dates sont") + " encore notées «&nbsp;à confirmer&nbsp;».</span>"
+      + '<button class="btn btn-or btn-sm" type="button" data-act="n-confirm" data-fk="n-confirm">' + (autre ? "Confirmer ses dates" : "Je confirme ces dates") + "</button></div>" : "");
+}
+
+async function confirmerNuits() {
+  const e = espaceVue();
+  if (!e) return;
+  try {
+    await upd("espaces", e.id, { sejours: sejoursDepuis(draftNights(makeDraft(e)), false), maj: nowIso() });
+    toast(G.vue !== G.moi ? "Dates de " + prenomDe(e) + " confirmées" : "Dates confirmées");
+  } catch (err) { toast(errText(err)); }
+}
+
 function renderNuits() {
   const d = G.draft;
   const e = espaceVue();
   if (!d || !e) return;
+  const resume = reponduNuits(e) && !G.nuitsEdit && !isDirty(e);
+  $("pNuits").classList.toggle("is-done", resume);
+  $("pNuits").setAttribute("aria-labelledby", resume ? "hNuitsDone" : "hNuits");
+  $("nightsEdit").hidden = resume;
+  $("nightsDone").hidden = !resume;
+  if (resume) {
+    const a = document.activeElement, fk = a && $("nightsDone").contains(a) ? a.getAttribute("data-fk") : null;
+    $("nightsDone").innerHTML = nightsDoneHtml(e);
+    if (fk) { const f = $("nightsDone").querySelector('[data-fk="' + fk + '"]'); if (f) { try { f.focus({ preventScroll: true }); } catch (err) { /* nothing to do */ } } }
+    return;
+  }
+  $("nightsDone").innerHTML = "";
   $("nuitsMode").querySelectorAll("button").forEach((b) => {
     b.setAttribute("aria-pressed", String((b.getAttribute("data-v") === "ailleurs") === !!d.dortAilleurs));
   });
@@ -1797,6 +2021,7 @@ function renderNuits() {
   const dirty = isDirty(e);
   $("resetNights").hidden = !dirty;
   const saved = reponduNuits(e);
+  $("closeNights").hidden = dirty || !saved;
   const btn = $("saveNights");
   $("nightsActions").classList.toggle("is-dirty", dirty);
   btn.disabled = !dirty && saved;
@@ -1858,12 +2083,7 @@ async function saveNights() {
       }
     }
   }
-  // Written: the nights of 30 and 31 December as one stay (the only ones that count), then one stay flagged
-  // plus: true per run of extra nights, an indication for the organizers, never counted or charged.
-  // The import note ("départ non indiqué…") no longer applies once dates are chosen.
-  const nuits = draftNights(d), paid = payantesDe(nuits), plus = enPlusDe(nuits);
-  const sejours = paid.length ? [{ id: "s1", du: paid[0], au: finNuit(paid[paid.length - 1]), aConfirmer: !!d.aConfirmer, note: "" }] : [];
-  runsDe(plus).forEach((r, i) => sejours.push({ id: "p" + (i + 1), du: r.du, au: r.au, aConfirmer: !!d.aConfirmer, note: "", plus: true }));
+  const sejours = sejoursDepuis(draftNights(d), d.aConfirmer);
   const cibles = [e.id].concat(memesCoches().filter((id) => id !== e.id));
   const dortAilleurs = !!d.dortAilleurs;
   setMsg(msg, "Enregistrement…");
@@ -1880,10 +2100,348 @@ async function saveNights() {
     toast(dortAilleurs
       ? "C'est noté : " + noms + (cibles.length > 1 ? " dorment ailleurs." : " dort ailleurs.")
       : "Nuits enregistrées pour " + noms);
+    const apres = espaceVue();
+    if (apres && matinsDe(apres).length && !pdjDe(apres)) requestAnimationFrame(() => scrollToId("pPdj"));   // next step: the breakfast
   } catch (err) {
     setMsg($("nightsMsg"), errText(err), true);
     $("nightsMsg").setAttribute("data-kind", "err");
   }
+}
+
+/* ============================================================
+   BREAKFAST — one basket per person, the same every morning at the gîte
+   Saved in the space, field petitDej: { items: { cafe: 1, croissant: 2, … }, autres: [{ nom, q }], rien, maj }.
+   ============================================================ */
+// a morning at the gîte follows each party night: 31 December after the night of the 30th, 1 January after the 31st
+function matinsDe(e) { return nuitsDe(e).map(finNuit); }
+// the saved breakfast of a space, cleaned up; null while nothing is saved
+function pdjDe(e) {
+  const p = e && e.petitDej;
+  if (!p || typeof p !== "object") return null;
+  const items = {};
+  Object.keys(p.items || {}).forEach((id) => {
+    const it = PDJ_ITEM[id], q = Math.round(+p.items[id]);
+    if (it && q > 0) items[id] = it.u ? Math.min(q, it.max) : 1;
+  });
+  const autres = (Array.isArray(p.autres) ? p.autres : []).filter((a) => a && cleanName(a.nom))
+    .map((a) => ({ nom: cleanName(a.nom).slice(0, 40), q: Math.max(1, Math.min(PDJ_AUTRE_MAX, Math.round(+a.q) || 1)) }));
+  return { rien: !!p.rien, items: items, autres: autres };
+}
+function pdjIds(items) { return Object.keys(items).filter((id) => PDJ_ITEM[id] && items[id] > 0).sort((a, b) => PDJ_ITEM[a].idx - PDJ_ITEM[b].idx); }
+function pdjQte(it, q) { return it.u ? q + " " + (q > 1 ? it.u[1] : it.u[0]) : "à partager"; }
+function pdjCle(items, autres) { return JSON.stringify([pdjIds(items).map((id) => [id, items[id]]), autres.map((a) => [a.nom, a.q])]); }
+const PDJ_VUE = { v: lsGet("ig.pdjView") === "liste" ? "liste" : "icones" };   // icons by default
+
+function pdjEtat(e) {
+  if (!G.pdj || G.pdj.for !== e.id) G.pdj = { for: e.id, editing: false, draft: null, msg: "", open: false, other: "", saving: false };
+  return G.pdj;
+}
+
+function renderPdj(e) {
+  const el = $("pPdj");
+  if (!el || !e) return;
+  const st = pdjEtat(e), ms = matinsDe(e), saved = pdjDe(e);
+  const mode = !reponduNuits(e) ? "attente" : (!ms.length ? "sans" : (saved && !st.editing ? "fait" : "choix"));
+  if (mode === "choix" && !st.draft) {
+    st.draft = { items: saved ? Object.assign({}, saved.items) : {}, autres: saved ? saved.autres.map((a) => ({ nom: a.nom, q: a.q })) : [] };
+  }
+  const a = document.activeElement;
+  const fk = a && el.contains(a) ? a.getAttribute("data-fk") : null;
+  el.className = "panel panel-pdj" + (mode === "fait" ? " is-done" : "") + (mode === "attente" || mode === "sans" ? " is-locked" : "");
+  el.innerHTML = mode === "attente" ? pdjAttenteHtml()
+    : mode === "sans" ? pdjSansHtml()
+    : mode === "fait" ? pdjFaitHtml(e, saved, ms)
+    : pdjChoixHtml(e, st, ms, saved);
+  if (fk) {
+    const f = el.querySelector('[data-fk="' + fk + '"]');
+    if (f && !f.disabled) {
+      try {
+        f.focus({ preventScroll: true });
+        if (f.tagName === "INPUT" && f.type === "text") f.setSelectionRange(f.value.length, f.value.length);
+      } catch (err) { /* nothing to do */ }
+    }
+  }
+}
+
+function pdjAttenteHtml() {
+  return '<h4>Le petit-déj au gîte</h4><p class="hint">Indiquez d\'abord les nuits&nbsp;: le petit-déj est servi au gîte les matins qui suivent les nuits du 30 et du 31 décembre.</p>';
+}
+function pdjSansHtml() {
+  return '<h4>Le petit-déj au gîte</h4><p class="hint">Pas de nuit au gîte pendant la fête, donc pas de petit-déj prévu. '
+    + esc(hoteCap()) + " sert les petits-déjeuners le " + esc(fmtDay(MATINS[0])) + " et le " + esc(fmtDay(MATINS[1])) + "</p>";
+}
+
+function pdjFaitHtml(e, saved, ms) {
+  const autre = G.vue !== G.moi;
+  const lab = '<p class="nd-lab">Le petit-déj <span class="nd-pill ok">' + ICON_CHECK + "Enregistré</span></p>";
+  const acts = '<div class="nd-acts"><button class="btn btn-ghost btn-sm" type="button" data-act="pdj-edit" data-fk="pdj-edit">Modifier</button></div>';
+  if (saved.rien) {
+    return '<div class="nd-grid"><div class="nd-main">' + lab + '<p class="nd-big">Pas de petit-déj</p>'
+      + '<p class="nd-sub">' + (autre ? esc(prenomDe(e)) + " ne prendra" : "Vous ne prendrez") + " pas de petit-déjeuner au gîte.</p></div>" + acts + "</div>";
+  }
+  return '<div class="nd-grid"><div class="nd-main">' + lab
+    + '<p class="nd-big">' + plural(pdjIds(saved.items).length + saved.autres.length, "article") + "</p>"
+    + '<p class="nd-sub">' + (ms.length > 1 ? "Le même panier le " + esc(fmtDay(ms[0])) + " et le " + esc(fmtDay(ms[1])) : "Le matin du " + esc(fmtDay(ms[0]))) + "</p></div>"
+    + '<ul class="pdj-chips nd-mid">'
+    + pdjIds(saved.items).map((id) => {
+      const it = PDJ_ITEM[id], q = saved.items[id];
+      return "<li>" + pdjIcone(id) + "<span>" + esc(it.nom) + (it.u ? "<small>" + esc(pdjQte(it, q)) + "</small>" : "") + "</span></li>";
+    }).join("")
+    + saved.autres.map((x) => "<li>" + pdjIcone("autre") + "<span>" + esc(x.nom) + (x.q > 1 ? "<small>×" + x.q + "</small>" : "") + "</span></li>").join("")
+    + "</ul>" + acts + "</div>";
+}
+
+function pdjCarteHtml(st) {
+  const items = st.draft.items;
+  return PDJ_FAMILLES.map((f) => {
+    const list = PDJ.filter((it) => it.fam === f.id);
+    const body = PDJ_VUE.v === "liste"
+      ? '<ul class="pdj-list">' + list.map((it) => {
+          const q = items[it.id] || 0;
+          return '<li><button type="button" class="pdj-row' + (q ? " in" : "") + '" data-pdj-add="' + it.id + '" data-drag="' + it.id + '" data-fk="add-' + it.id + '"'
+            + ' aria-label="' + esc("Ajouter " + it.nom + " au panier" + (q ? ", déjà " + (it.u ? q : "dedans") : "")) + '">'
+            + '<span class="pdj-row-t"><b>' + esc(it.nom) + "</b><small>" + esc(it.sub) + "</small></span>"
+            + '<span class="pdj-row-add" aria-hidden="true">' + (q ? (it.u ? "×" + q : "✓") : "+") + "</span></button></li>";
+        }).join("") + "</ul>"
+      : '<div class="pdj-tiles">' + list.map((it) => {
+          const q = items[it.id] || 0;
+          return '<button type="button" class="pdj-tile' + (q ? " in" : "") + '" data-pdj-add="' + it.id + '" data-drag="' + it.id + '" data-fk="add-' + it.id + '"'
+            + ' aria-label="' + esc("Ajouter " + it.nom + " au panier" + (q ? ", déjà " + (it.u ? q : "dedans") : "")) + '">'
+            + '<span class="pdj-plate">' + pdjIcone(it.id) + '</span><span class="pdj-name">' + esc(it.nom) + "</span>"
+            + (q ? '<span class="pdj-badge" aria-hidden="true">' + (it.u ? "×" + q : "✓") + "</span>" : "") + "</button>";
+        }).join("") + "</div>";
+    return '<div class="pdj-fam"><p class="pdj-fam-h">' + esc(f.nom) + "</p>" + body + "</div>";
+  }).join("")
+    + '<div class="pdj-autre"><p class="pdj-fam-h">Autre chose&nbsp;?</p>'
+    + '<form class="pdj-autre-f" id="pdjOtherForm" novalidate>'
+    + '<input id="pdjOther" type="text" maxlength="40" autocomplete="off" data-fk="pdj-other" placeholder="Ex. muesli, tisane, lait sans lactose" aria-label="Un aliment qui n\'est pas dans la liste" value="' + esc(st.other) + '">'
+    + '<button class="btn btn-ghost' + (cleanName(st.other).length >= 2 ? " btn-glow" : "") + '" type="submit" id="pdjOtherBtn" data-fk="pdj-other-add">Ajouter au panier</button></form>'
+    + '<p class="tiny">Ce qui n\'est pas dans la liste&nbsp;: ' + esc(hote()) + " le verra dans sa liste de courses.</p></div>";
+}
+
+function pdjPanierHtml(st, ms, saved) {
+  const items = st.draft.items, autres = st.draft.autres;
+  const ids = pdjIds(items);
+  const total = ids.length + autres.length;
+  const dirty = total > 0 && pdjCle(items, autres) !== (saved && !saved.rien ? pdjCle(saved.items, saved.autres) : "");
+  const lignes = ids.map((id) => {
+    const it = PDJ_ITEM[id], q = items[id];
+    return "<li>" + pdjIcone(id) + '<span class="pdj-bk-n"><b>' + esc(it.nom) + "</b><small>" + esc(pdjQte(it, q)) + "</small></span>"
+      + (it.u ? '<span class="pdj-step"><button type="button" data-act="pdj-moins" data-id="' + id + '" data-fk="moins-' + id + '" aria-label="' + esc("Un " + it.u[0] + " de moins") + '"' + (q <= 1 ? " disabled" : "") + ">−</button>"
+        + "<span>" + q + "</span>"
+        + '<button type="button" data-act="pdj-plus" data-id="' + id + '" data-fk="plus-' + id + '" aria-label="' + esc("Un " + it.u[0] + " de plus") + '"' + (q >= it.max ? " disabled" : "") + ">+</button></span>" : "")
+      + '<button type="button" class="pdj-x" data-act="pdj-retirer" data-id="' + id + '" data-fk="retirer-' + id + '" aria-label="' + esc("Retirer " + it.nom) + '">×</button></li>';
+  }).join("") + autres.map((x, i) =>
+    "<li>" + pdjIcone("autre") + '<span class="pdj-bk-n"><b>' + esc(x.nom) + '<span class="pdj-perso">ajout</span></b><small>' + (x.q > 1 ? x.q + " portions" : "1 portion") + "</small></span>"
+      + '<span class="pdj-step"><button type="button" data-act="pdjx-moins" data-i="' + i + '" data-fk="xmoins-' + i + '" aria-label="Une portion de moins"' + (x.q <= 1 ? " disabled" : "") + ">−</button>"
+      + "<span>" + x.q + "</span>"
+      + '<button type="button" data-act="pdjx-plus" data-i="' + i + '" data-fk="xplus-' + i + '" aria-label="Une portion de plus"' + (x.q >= PDJ_AUTRE_MAX ? " disabled" : "") + ">+</button></span>"
+      + '<button type="button" class="pdj-x" data-act="pdjx-retirer" data-i="' + i + '" data-fk="xretirer-' + i + '" aria-label="' + esc("Retirer " + x.nom) + '">×</button></li>').join("");
+  return '<aside class="pdj-bk' + (st.open ? " is-open" : "") + '" id="pdjBasket" aria-label="Le panier">'
+    + '<div class="pdj-bk-hd">' + ICON_PANIER
+    + '<div class="pdj-bk-title"><b>Le panier</b><small>' + (ms.length > 1 ? "le même, chaque matin" : "pour le " + esc(fmtDay(ms[0]))) + "</small></div>"
+    + '<span class="pdj-bk-mini" aria-hidden="true">' + ids.concat(autres.map(() => "autre")).slice(0, 4).map(pdjIcone).join("") + "</span>"
+    + '<span class="pdj-bk-count' + (total ? "" : " zero") + '" id="pdjCount" aria-label="' + esc(plural(total, "article")) + '">' + total + "</span>"
+    + '<button class="pdj-bk-toggle" type="button" data-act="pdj-toggle" data-fk="pdj-toggle" aria-expanded="' + st.open + '">' + (st.open ? "Masquer" : "Voir") + "</button></div>"
+    + '<div class="pdj-bk-body">' + (total ? '<ul class="pdj-bk-list">' + lignes + "</ul>" : '<p class="pdj-bk-empty">Glissez un article ici, ou touchez-le dans la liste.</p>') + "</div>"
+    + '<div class="pdj-bk-foot">'
+    + '<button class="btn ' + (dirty ? "btn-save" : "btn-ghost") + '" type="button" data-act="pdj-save" data-fk="pdj-save"' + (st.saving ? " disabled" : "") + ">"
+    + (st.saving ? "Enregistrement…" : "Enregistrer le petit-déj") + "</button>"
+    + (saved ? '<button class="linklike" type="button" data-act="pdj-annuler" data-fk="pdj-annuler">Annuler les changements</button>' : "")
+    + (st.msg ? '<p class="form-msg err" role="alert">' + esc(st.msg) + "</p>" : "")
+    + "</div></aside>";
+}
+
+function pdjChoixHtml(e, st, ms, saved) {
+  const autre = G.vue !== G.moi;
+  const quand = ms.length > 1 ? "le <b>" + esc(fmtDay(ms[0])) + "</b> et le <b>" + esc(fmtDay(ms[1])) + "</b>" : "le <b>" + esc(fmtDay(ms[0])) + "</b>";
+  return '<div class="pdj-hd"><h4>Le petit-déj au gîte</h4>'
+    + '<div class="seg" role="group" aria-label="Présentation de la liste">'
+    + '<button type="button" data-act="pdj-vue" data-v="liste" data-fk="pdj-vue-liste" aria-pressed="' + (PDJ_VUE.v === "liste") + '">' + ICON_LISTE + "Liste</button>"
+    + '<button type="button" data-act="pdj-vue" data-v="icones" data-fk="pdj-vue-icones" aria-pressed="' + (PDJ_VUE.v === "icones") + '">' + ICON_GRILLE + "Icônes</button></div></div>"
+    + '<p class="hint">' + esc(hoteCap()) + " prépare les petits-déjeuners, servis au gîte " + quand
+    + "&nbsp;: composez le petit-déj d'un matin en glissant les articles dans le panier, ou en les touchant.</p>"
+    + '<div class="pdj-grid"><div class="pdj-carte">' + pdjCarteHtml(st)
+    + '<p class="pdj-none"><button class="linklike" type="button" data-act="pdj-rien" data-fk="pdj-rien">'
+    + (autre ? esc(prenomDe(e)) + " ne prendra pas de petit-déj au gîte" : "Je ne prendrai pas de petit-déj au gîte") + "</button></p></div>"
+    + pdjPanierHtml(st, ms, saved) + "</div>";
+}
+
+/* ---------- breakfast: actions ---------- */
+const Glisse = { st: null, sans: false, fantome: null, voix: null };   // drag and drop
+function pdjDire(t) { if (Glisse.voix) Glisse.voix.textContent = t; }
+function pdjBump() {
+  const c = $("pdjCount");
+  if (!c) return;
+  c.classList.remove("bump");
+  void c.offsetWidth;
+  c.classList.add("bump");
+}
+function pdjCourant() {   // the breakfast being edited in the space shown, or null
+  const e = espaceVue();
+  if (!e || !G.pdj || G.pdj.for !== e.id || !G.pdj.draft) return null;
+  return { e: e, st: G.pdj };
+}
+function pdjAjouter(id) {
+  const c = pdjCourant(), it = PDJ_ITEM[id];
+  if (!c || !it) return;
+  const cur = c.st.draft.items[id] || 0;
+  if (!it.u && cur) { toast(it.nom + " est déjà dans le panier"); return; }
+  if (it.u && cur >= it.max) { toast(it.max + " " + it.u[1] + " au plus par matin"); return; }
+  c.st.draft.items[id] = cur + 1;
+  c.st.msg = "";
+  renderPdj(c.e);
+  pdjBump();
+  pdjDire(it.nom + " ajouté au panier" + (it.u ? " (" + (cur + 1) + ")" : ""));
+}
+// a food that is not in the list; if it is in fact in the list, the list item goes in the basket instead
+function pdjAjouterAutre() {
+  const c = pdjCourant();
+  if (!c) return;
+  const nom = cleanName(c.st.other).slice(0, 40);
+  if (nom.length < 2) { toast("Écrivez l'aliment à ajouter"); const i = $("pdjOther"); if (i) i.focus(); return; }
+  const k = norm(nom);
+  const hit = PDJ.filter((it) => norm(it.nom) === k)[0]
+    || PDJ.filter((it) => { const n = norm(it.nom); return k.length >= 5 && n.length >= 5 && (k.indexOf(n) !== -1 || n.indexOf(k) !== -1); })[0];
+  c.st.other = "";
+  if (hit) { pdjAjouter(hit.id); toast("« " + hit.nom + " » est déjà dans la liste : ajouté au panier"); return; }
+  const deja = c.st.draft.autres.filter((x) => norm(x.nom) === k)[0];
+  if (deja) { if (deja.q < PDJ_AUTRE_MAX) deja.q++; }
+  else if (c.st.draft.autres.length >= PDJ_AUTRES_MAX) { toast(PDJ_AUTRES_MAX + " ajouts au plus"); renderPdj(c.e); return; }
+  else c.st.draft.autres.push({ nom: nom.charAt(0).toUpperCase() + nom.slice(1), q: 1 });
+  c.st.msg = "";
+  renderPdj(c.e);
+  pdjBump();
+  pdjDire(nom + " ajouté au panier");
+}
+async function pdjEcrire(val, msgOk) {
+  const c = pdjCourant();
+  if (!c) return;
+  const e = c.e, st = c.st;
+  st.saving = true;
+  st.msg = "";
+  renderPdj(e);
+  try {
+    const now = nowIso();
+    await upd("espaces", e.id, { petitDej: Object.assign(val, { maj: now }), maj: now });
+    st.saving = false;
+    st.editing = false;
+    st.draft = null;
+    st.open = false;
+    renderEspace();
+    toast(msgOk);
+    requestAnimationFrame(() => scrollToId("pPdj"));
+  } catch (err) {
+    st.saving = false;
+    st.msg = errText(err);
+    renderPdj(D.espaces[e.id] || e);
+  }
+}
+function pdjEnregistrer() {
+  const c = pdjCourant();
+  if (!c) return;
+  const ids = pdjIds(c.st.draft.items);
+  if (!ids.length && !c.st.draft.autres.length) {
+    c.st.msg = "Le panier est vide. Ajoutez un article, ou choisissez « pas de petit-déj » sous la liste.";
+    c.st.open = true;
+    renderPdj(c.e);
+    return;
+  }
+  const items = {};
+  ids.forEach((id) => { items[id] = c.st.draft.items[id]; });
+  pdjEcrire({ items: items, autres: c.st.draft.autres.map((x) => ({ nom: x.nom, q: x.q })), rien: false },
+    "Petit-déj enregistré : " + hote() + " le voit.");
+}
+function pdjRien() {
+  const c = pdjCourant();
+  if (!c) return;
+  pdjEcrire({ items: {}, autres: [], rien: true },
+    "C'est noté : pas de petit-déj " + (G.vue !== G.moi ? "pour " + prenomDe(c.e) : "pour vous") + ".");
+}
+
+function pdjSousPanier(x, y) {
+  const bk = $("pdjBasket");
+  if (!bk) return false;
+  const r = bk.getBoundingClientRect();
+  return x >= r.left - 10 && x <= r.right + 10 && y >= r.top - 10 && y <= r.bottom + 10;
+}
+function glisseDebut(x, y) {
+  const s = Glisse.st;
+  if (!s || !$("pdjBasket") || !PDJ_ITEM[s.id]) { Glisse.st = null; return; }
+  s.started = true;
+  Glisse.fantome.innerHTML = pdjIcone(s.id) + "<span>" + esc(PDJ_ITEM[s.id].nom) + "</span>";
+  Glisse.fantome.classList.add("on");
+  s.src.classList.add("pdj-lift");
+  document.body.classList.add("pdj-dragging");
+  $("pdjBasket").classList.add("is-target");
+  glisseBouge(x, y);
+}
+function glisseBouge(x, y) {
+  Glisse.fantome.style.transform = "translate(" + (x - 44) + "px," + (y - 48) + "px) rotate(-4deg)";
+  const bk = $("pdjBasket");
+  if (bk) bk.classList.toggle("is-over", pdjSousPanier(x, y));
+}
+function glisseFin() {
+  Glisse.fantome.classList.remove("on");
+  document.body.classList.remove("pdj-dragging");
+  document.querySelectorAll(".pdj-lift").forEach((el) => el.classList.remove("pdj-lift"));
+  const bk = $("pdjBasket");
+  if (bk) bk.classList.remove("is-target", "is-over");
+}
+/* Drag and drop: with a mouse, drag after 6 px; with a finger, hold about a quarter of a second, then drag
+   (a quick swipe still scrolls the page). A plain tap or click adds the item, so the basket also works without dragging. */
+function wirePdj() {
+  Glisse.fantome = document.createElement("div");
+  Glisse.fantome.className = "pdj-ghost";
+  Glisse.fantome.setAttribute("aria-hidden", "true");
+  document.body.appendChild(Glisse.fantome);
+  Glisse.voix = document.createElement("p");
+  Glisse.voix.className = "visually-hidden";
+  Glisse.voix.setAttribute("aria-live", "polite");
+  document.body.appendChild(Glisse.voix);
+
+  document.addEventListener("pointerdown", (e) => {
+    if (e.button) return;
+    const src = e.target.closest && e.target.closest("#pPdj [data-drag]");
+    if (!src) return;
+    Glisse.st = { id: src.getAttribute("data-drag"), x0: e.clientX, y0: e.clientY, pid: e.pointerId, type: e.pointerType, src: src, started: false };
+    if (e.pointerType === "touch") {
+      Glisse.st.timer = setTimeout(() => { const s = Glisse.st; if (s && !s.started) glisseDebut(s.x0, s.y0); }, 260);
+    }
+  });
+  document.addEventListener("pointermove", (e) => {
+    const s = Glisse.st;
+    if (!s || e.pointerId !== s.pid) return;
+    if (!s.started) {
+      const dist = Math.hypot(e.clientX - s.x0, e.clientY - s.y0);
+      if (s.type === "touch") { if (dist > 10) { clearTimeout(s.timer); Glisse.st = null; } return; }
+      if (dist < 6) return;
+      glisseDebut(e.clientX, e.clientY);
+      if (!Glisse.st) return;
+    }
+    glisseBouge(e.clientX, e.clientY);
+  });
+  document.addEventListener("pointerup", (e) => {
+    const s = Glisse.st;
+    if (!s || e.pointerId !== s.pid) return;
+    clearTimeout(s.timer);
+    Glisse.st = null;
+    if (!s.started) return;
+    const dessus = pdjSousPanier(e.clientX, e.clientY);
+    glisseFin();
+    Glisse.sans = true;   // the click that follows the drop must not add the item a second time
+    setTimeout(() => { Glisse.sans = false; }, 0);
+    if (dessus) pdjAjouter(s.id);
+  });
+  document.addEventListener("pointercancel", () => {
+    const s = Glisse.st;
+    if (!s) return;
+    clearTimeout(s.timer);
+    if (s.started) glisseFin();
+    Glisse.st = null;
+  });
+  document.addEventListener("touchmove", (e) => { if (Glisse.st && Glisse.st.started) e.preventDefault(); }, { passive: false });
+  document.addEventListener("contextmenu", (e) => { if (e.target.closest && e.target.closest("#pPdj [data-drag]")) e.preventDefault(); });
 }
 
 /* ---------- dishes ---------- */
@@ -2086,6 +2644,16 @@ function wireEspace() {
   });
   $("dishNote").addEventListener("input", syncDishBtn);
   $("otherName").addEventListener("input", syncOtherBtn);
+  // breakfast: a food that is not in the list
+  sec.addEventListener("submit", (ev) => {
+    if (ev.target.id === "pdjOtherForm") { ev.preventDefault(); pdjAjouterAutre(); }
+  });
+  sec.addEventListener("input", (ev) => {
+    if (ev.target.id !== "pdjOther" || !G.pdj) return;
+    G.pdj.other = ev.target.value;
+    const b = $("pdjOtherBtn");
+    if (b) b.classList.toggle("btn-glow", cleanName(G.pdj.other).length >= 2);
+  });
   sec.addEventListener("change", (ev) => {
     const t = ev.target;
     if (t.getAttribute("data-act") === "tent" && G.draft) {
@@ -2101,10 +2669,13 @@ function wireEspace() {
   sec.addEventListener("click", (ev) => {
     const chip = ev.target.closest("[data-vue]");
     if (chip) { ouvrirVue(chip.getAttribute("data-vue"), G.asOrga); return; }
+    const ajout = ev.target.closest("[data-pdj-add]");
+    if (ajout) { if (!Glisse.sans) pdjAjouter(ajout.getAttribute("data-pdj-add")); return; }
     const b = ev.target.closest("[data-act]");
-    if (!b) return;
+    if (!b || b.disabled) return;
     const act = b.getAttribute("data-act");
     const d = G.draft;
+    const pdj = pdjCourant();
     switch (act) {
       case "mode":   // sleeps at the gîte, or elsewhere
         if (!d) break;
@@ -2125,7 +2696,58 @@ function wireEspace() {
         $("nightsMsg").removeAttribute("data-kind");
         setMsg($("nightsMsg"), "");
         renderEspace();
+        G.nuitsEdit = true;   // keep the calendar open: only the changes are dropped
+        renderNuits();
         break;
+      case "n-edit": G.nuitsEdit = true; setMsg($("nightsMsg"), ""); renderNuits(); scrollToId("pNuits"); break;
+      case "close-nights": G.nuitsEdit = false; renderNuits(); scrollToId("pNuits"); break;
+      case "n-confirm": confirmerNuits(); break;
+      // breakfast
+      case "pdj-vue": PDJ_VUE.v = b.getAttribute("data-v"); lsSet("ig.pdjView", PDJ_VUE.v); if (espaceVue()) renderPdj(espaceVue()); break;
+      case "pdj-toggle": if (pdj) { pdj.st.open = !pdj.st.open; renderPdj(pdj.e); } break;
+      case "pdj-plus": {
+        const id = b.getAttribute("data-id"), it = PDJ_ITEM[id];
+        if (pdj && it && pdj.st.draft.items[id] < it.max) { pdj.st.draft.items[id]++; renderPdj(pdj.e); }
+        break;
+      }
+      case "pdj-moins": {
+        const id = b.getAttribute("data-id");
+        if (pdj && pdj.st.draft.items[id] > 1) { pdj.st.draft.items[id]--; renderPdj(pdj.e); }
+        break;
+      }
+      case "pdj-retirer": {
+        const id = b.getAttribute("data-id");
+        if (pdj && PDJ_ITEM[id]) { delete pdj.st.draft.items[id]; renderPdj(pdj.e); pdjDire(PDJ_ITEM[id].nom + " retiré du panier"); }
+        break;
+      }
+      case "pdjx-plus": { const x = pdj && pdj.st.draft.autres[+b.getAttribute("data-i")]; if (x && x.q < PDJ_AUTRE_MAX) { x.q++; renderPdj(pdj.e); } break; }
+      case "pdjx-moins": { const x = pdj && pdj.st.draft.autres[+b.getAttribute("data-i")]; if (x && x.q > 1) { x.q--; renderPdj(pdj.e); } break; }
+      case "pdjx-retirer": {
+        if (!pdj) break;
+        const x = pdj.st.draft.autres.splice(+b.getAttribute("data-i"), 1)[0];
+        renderPdj(pdj.e);
+        if (x) pdjDire(x.nom + " retiré du panier");
+        break;
+      }
+      case "pdj-save": pdjEnregistrer(); break;
+      case "pdj-rien": pdjRien(); break;
+      case "pdj-edit": {
+        const e = espaceVue();
+        if (!e) break;
+        const st = pdjEtat(e);
+        st.editing = true; st.draft = null; st.msg = "";
+        renderPdj(e);
+        scrollToId("pPdj");
+        break;
+      }
+      case "pdj-annuler": {
+        const e = espaceVue();
+        if (!e) break;
+        const st = pdjEtat(e);
+        st.editing = false; st.draft = null; st.msg = ""; st.open = false;
+        renderPdj(e);
+        break;
+      }
       case "dish-cat": G.dishCat = b.getAttribute("data-v"); G.ideaRef = null; renderDishForm(); checkDup(); break;
       case "pick-idea": {
         const idea = findIdea(b.getAttribute("data-idea"));
@@ -2160,7 +2782,7 @@ function wireEspace() {
 /* ============================================================
    ORGANIZERS — dashboard
    ============================================================ */
-const Orga = { sort: "arrivee", sel: null, confirm: null, open: {}, importData: null, famDiffere: false };
+const Orga = { sort: "arrivee", sel: null, confirm: null, open: {}, importData: null, famDiffere: false, pdjSel: null, pdjQ: "" };
 
 function updateOrgaUi() {
   $("navOrga").hidden = !S.admin;
@@ -2222,6 +2844,7 @@ Orga.render = function () {
   renderTiles();
   renderTimeline();
   renderPending();
+  renderPdjRecap();
   renderDemandes();
   renderFamilles();
 };
@@ -2273,7 +2896,7 @@ function renderTimeline() {
     rows.sort((a, b) => rowFirst(a) - rowFirst(b) || rowLast(b) - rowLast(a) || byNom(a.e, b.e));
   }
   // One column per DAY, from the first night to the morning after the last one (30, 31 Dec, 1 Jan), and
-  // wider when somebody stays on before or after the party (extra nights, up to 28 Dec and 5 Jan).
+  // wider when somebody stays on before or after the party (extra nights, from 29 Dec up to 3 Jan).
   // A stay is a bar from its arrival day to its departure day: 1 night covers 2 days, 2 nights cover 3.
   let lo = dnum(NUITS[0]), hi = dnum(CONFIG.sejourAu);
   rows.forEach((r) => r.plus.forEach((x) => { lo = Math.min(lo, dnum(x.du)); hi = Math.max(hi, dnum(x.au)); }));
@@ -2374,6 +2997,98 @@ function renderPending() {
     : '<p class="tiny">Personne.</p>';
   $("orgaPending").innerHTML = '<div class="pend-box"><h4>Pas encore de dates · ' + sans.length + "</h4>" + chips(sans) + "</div>"
     + '<div class="pend-box"><h4>Dorment ailleurs · ' + ailleurs.length + "</h4>" + chips(ailleurs) + "</div>";
+}
+
+/* ---------- breakfasts: what to buy for each morning, and who wants what ---------- */
+function pdjRecapData() {
+  const persons = Object.values(D.espaces).map((e) => ({ e: e, ms: matinsDe(e), ch: pdjDe(e) }))
+    .filter((p) => p.ms.length).sort((a, b) => byNom(a.e, b.e));
+  const answered = persons.filter((p) => p.ch);
+  const eaters = answered.filter((p) => !p.ch.rien);
+  const rows = PDJ.map((it) => {
+    const per = {};
+    MATINS.forEach((m) => { per[m] = 0; });
+    const who = [];
+    eaters.forEach((p) => {
+      const q = p.ch.items[it.id];
+      if (!q) return;
+      who.push({ e: p.e, q: q });
+      p.ms.forEach((m) => { per[m] += it.u ? q : 1; });
+    });
+    return { key: it.id, it: it, nom: it.nom, per: per, who: who, total: MATINS.reduce((s, m) => s + per[m], 0) };
+  });
+  // foods the guests added themselves, merged by name
+  const xmap = {};
+  eaters.forEach((p) => p.ch.autres.forEach((a) => {
+    const k = norm(a.nom);
+    if (!xmap[k]) { xmap[k] = { key: "x:" + k, it: null, nom: a.nom, per: {}, who: [], total: 0 }; MATINS.forEach((m) => { xmap[k].per[m] = 0; }); }
+    xmap[k].who.push({ e: p.e, q: a.q });
+    p.ms.forEach((m) => { xmap[k].per[m] += a.q; xmap[k].total += a.q; });
+  }));
+  const extras = Object.keys(xmap).map((k) => xmap[k]).sort((a, b) => b.who.length - a.who.length || a.nom.localeCompare(b.nom, "fr"));
+  return { persons: persons, answered: answered, eaters: eaters, rows: rows, extras: extras };
+}
+function matinCourt(m) { const p = dparts(m), j = JOURS[p.w]; return j.charAt(0).toUpperCase() + j.slice(1) + " " + dayLabel(p.d); }
+
+function pdjrLigne(r, nEaters) {
+  const sel = Orga.pdjSel === r.key;
+  const pct = nEaters ? Math.round(r.who.length / nEaters * 100) : 0;
+  const unite = r.it ? (r.it.u ? "en " + r.it.u[1] : "en personnes") : "en portions";
+  return '<tr class="pdjr-row' + (sel ? " sel" : "") + (r.who.length ? "" : " zero") + '"><th scope="row">'
+    + '<button type="button" class="pdjr-item" data-act="pdj-sel" data-id="' + esc(r.key) + '" aria-expanded="' + sel + '"' + (r.who.length ? "" : " disabled") + ">"
+    + pdjIcone(r.it ? r.it.id : "autre") + '<span class="pdjr-t"><b>' + esc(r.nom) + "</b><small>" + plural(r.who.length, "personne") + " sur " + nEaters + " · " + unite + "</small>"
+    + '<span class="pdjr-bar"><i style="width:' + pct + '%"></i></span></span>' + (r.who.length ? ICON_CARET : "") + "</button></th>"
+    + MATINS.map((m) => '<td class="num">' + r.per[m] + "</td>").join("") + '<td class="num tot">' + r.total + "</td></tr>"
+    + (sel && r.who.length ? '<tr class="pdjr-who"><td colspan="' + (MATINS.length + 2) + '">'
+      + r.who.map((w) => "<b>" + esc(w.e.nom) + "</b>" + ((!r.it || r.it.u) && w.q > 1 ? " ×" + w.q : "")).join(", ") + "</td></tr>" : "");
+}
+
+function renderPdjRecap() {
+  const R = pdjRecapData();
+  const sans = R.persons.filter((p) => !p.ch), rien = R.answered.filter((p) => p.ch.rien);
+  const auMatin = (m) => R.persons.filter((p) => p.ms.indexOf(m) !== -1).length;
+  const tiles = [
+    { lead: true, k: "Ont choisi leur petit-déj", v: R.answered.length + " / " + R.persons.length,
+      s: plural(sans.length, "personne") + " sans réponse · " + rien.length + " sans petit-déj" },
+    { k: "Matin du " + fmtDay(MATINS[0]), v: auMatin(MATINS[0]), s: "personnes au gîte la nuit d'avant" },
+    { k: "Matin du " + fmtDay(MATINS[1]), v: auMatin(MATINS[1]), s: "après le bain du Nouvel An" }
+  ];
+  $("pdjTiles").innerHTML = tiles.map((t) =>
+    '<div class="otile' + (t.lead ? " lead" : "") + '"><div class="k">' + esc(t.k) + '</div><div class="v">' + esc(String(t.v)) + '</div><div class="s">' + esc(t.s) + "</div></div>").join("");
+  const n = R.eaters.length;
+  const groupe = (titre, rows) => rows.length
+    ? '<tbody><tr class="pdjr-fam"><th colspan="' + (MATINS.length + 2) + '" scope="colgroup">' + esc(titre) + "</th></tr>" + rows.map((r) => pdjrLigne(r, n)).join("") + "</tbody>"
+    : "";
+  $("pdjTable").innerHTML = '<table class="pdjr-table"><thead><tr><th scope="col">Article</th>'
+    + MATINS.map((m) => '<th class="num" scope="col">' + esc(matinCourt(m)) + "</th>").join("") + '<th class="num" scope="col">Total</th></tr></thead>'
+    + PDJ_FAMILLES.map((f) => groupe(f.nom, R.rows.filter((r) => r.it.fam === f.id)
+        .sort((a, b) => b.who.length - a.who.length || a.it.idx - b.it.idx))).join("")
+    + groupe("Ajouts des invités", R.extras)
+    + "</table>";
+  renderPdjPeople(R);
+  const chips = (list) => list.length
+    ? '<div class="chips">' + list.map((p) => '<button class="chip" type="button" data-act="orga-open" data-id="' + esc(p.e.id) + '">' + esc(p.e.nom) + "</button>").join("") + "</div>"
+    : '<p class="tiny">Personne.</p>';
+  $("pdjPend").innerHTML = '<div class="pend-box"><h4>Petit-déj pas encore choisi · ' + sans.length + "</h4>" + chips(sans) + "</div>"
+    + '<div class="pend-box"><h4>Pas de petit-déj · ' + rien.length + "</h4>" + chips(rien) + "</div>";
+}
+
+function renderPdjPeople(R) {
+  R = R || pdjRecapData();
+  const q = norm(Orga.pdjQ);
+  const list = R.answered.filter((p) => {
+    if (!q || norm(p.e.nom).indexOf(q) !== -1) return true;
+    return pdjIds(p.ch.items).some((id) => norm(PDJ_ITEM[id].nom).indexOf(q) !== -1) || p.ch.autres.some((x) => norm(x.nom).indexOf(q) !== -1);
+  });
+  $("pdjPeople").innerHTML = !R.answered.length
+    ? '<li class="pdjr-empty">Personne n\'a encore choisi son petit-déj.</li>'
+    : (!list.length ? '<li class="pdjr-empty">Personne ne correspond à « ' + esc(Orga.pdjQ.trim()) + " ».</li>"
+      : list.map((p) => '<li class="pdjr-p"><div class="pdjr-pn"><button class="linklike" type="button" data-act="orga-open" data-id="' + esc(p.e.id) + '">' + esc(p.e.nom) + "</button>"
+        + "<small>" + plural(p.ms.length, "matin") + " au gîte</small></div>"
+        + '<div class="pdjr-pi">' + (p.ch.rien ? '<span class="pdjr-chip rien">Pas de petit-déj</span>'
+          : pdjIds(p.ch.items).map((id) => '<span class="pdjr-chip">' + pdjIcone(id) + esc(PDJ_ITEM[id].nom) + (PDJ_ITEM[id].u && p.ch.items[id] > 1 ? " ×" + p.ch.items[id] : "") + "</span>").join("")
+            + p.ch.autres.map((x) => '<span class="pdjr-chip">' + pdjIcone("autre") + esc(x.nom) + (x.q > 1 ? " ×" + x.q : "") + "</span>").join(""))
+        + "</div></li>").join(""));
 }
 
 function focusDans(id) {
@@ -2501,7 +3216,7 @@ function renderFamilles() {
 }
 
 /* Moving a person to another family (splitting a family, for instance). Their space keeps everything
-   (dates, payment, Goéland badge…); their dishes and ideas follow them, and so does every address that,
+   (dates, payment, Goéland badge, breakfast…); their dishes and ideas follow them, and so does every address that,
    once the move is done, only serves people of the new family. An address shared with somebody who stays
    behind keeps opening the old family until that person is moved too. */
 function planDeplacement(pid, vers) {
@@ -2683,6 +3398,26 @@ function csvItems() {
   });
   telecharger("buffet-ile-grande.csv", toCsv(rows), "text/csv");
 }
+// One line per person who sleeps at the gîte during the party, one column per item, then the totals for each morning
+function csvPdj() {
+  const R = pdjRecapData();
+  const rows = [["Famille", "Personne", "Matins au gîte", "Réponse"]
+    .concat(PDJ.map((it) => it.nom + " (" + (it.u ? it.u[1] : "personnes") + ")")).concat(["Ajouts des invités"])];
+  R.persons.slice().sort((a, b) => nomFamille(a.e.famille).localeCompare(nomFamille(b.e.famille), "fr") || byNom(a.e, b.e)).forEach((p) => {
+    const ch = p.ch, mange = ch && !ch.rien;
+    rows.push([nomFamille(p.e.famille), p.e.nom, p.ms.map(fmtShort).join(" et "), !ch ? "pas encore" : (ch.rien ? "pas de petit-déj" : "choisi")]
+      .concat(PDJ.map((it) => (mange && ch.items[it.id]) ? (it.u ? ch.items[it.id] : "oui") : ""))
+      .concat([mange ? ch.autres.map((x) => x.nom + (x.q > 1 ? " ×" + x.q : "")).join(", ") : ""]));
+  });
+  rows.push([]);
+  MATINS.forEach((m) => {
+    rows.push(["", "Total, matin du " + fmtDay(m), "", ""].concat(R.rows.map((r) => r.per[m] || ""))
+      .concat([R.extras.filter((x) => x.per[m]).map((x) => x.nom + " ×" + x.per[m]).join(", ")]));
+  });
+  rows.push(["", "Total des deux matins", "", ""].concat(R.rows.map((r) => r.total || ""))
+    .concat([R.extras.map((x) => x.nom + " ×" + x.total).join(", ")]));
+  telecharger("petit-dej-ile-grande.csv", toCsv(rows), "text/csv");
+}
 function exportJson() {
   const strip = (o) => { const r = {}; Object.keys(o).forEach((k) => { r[k] = sansId(o[k]); }); return r; };
   const out = {
@@ -2824,6 +3559,7 @@ function wireOrga() {
     const f = ev.target.files && ev.target.files[0];
     if (f) onImportFile(f);
   });
+  $("pdjQ").addEventListener("input", (ev) => { Orga.pdjQ = ev.target.value; renderPdjPeople(); });
 
   sec.addEventListener("submit", (ev) => {
     const form = ev.target.closest("form[data-form]");
@@ -2882,8 +3618,10 @@ function wireOrga() {
       case "dem-del":
         del("demandes", id).then(() => toast("Demande supprimée"), (err) => toast(errText(err)));
         break;
+      case "pdj-sel": Orga.pdjSel = Orga.pdjSel === id ? null : id; renderPdjRecap(); break;
       case "csv-stays": csvStays(); break;
       case "csv-items": csvItems(); break;
+      case "csv-pdj": csvPdj(); break;
       case "json-export": exportJson(); break;
       case "import-go": doImport(b); break;
       case "import-cancel": Orga.importData = null; $("importBox").hidden = true; $("importFile").value = ""; break;
@@ -3180,6 +3918,7 @@ function boot() {
   wireOrga();
   wireGeneral();
   wirePeek();
+  wirePdj();
   const quand = texteOuverture();
   if (quand) $("soonWhen").textContent = "Votre invitation s'ouvrira ici " + quand + ".";
   armerOuverture();
